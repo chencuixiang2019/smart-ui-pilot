@@ -21,6 +21,36 @@ export const fallbackRecordingCenter = {
       statusTone: 'ok',
       stepCount: 5,
       dslScriptId: 'dsl_rec_901',
+      dslDraft: `{
+  "scriptId": "dsl_rec_901",
+  "recordingId": "rec_901",
+  "steps": [
+    {"action": "navigate", "target": "https://test.shop.com/login", "value": ""},
+    {"action": "input", "target": "#username", "value": "admin"},
+    {"action": "click", "target": "#loginBtn", "value": ""}
+  ]
+}`,
+      rawRecordingDraft: `// 原始录制稿：Playwright codegen captured before cleanup
+import { test, expect } from '@playwright/test';
+
+test('登录流程录制', async ({ page }) => {
+  await page.goto('https://test.shop.com/login');
+  await page.locator('#username').fill('admin');
+  await page.locator('#password').fill('******');
+  await page.locator('#loginBtn').click();
+  await expect(page).toHaveTitle('首页');
+});
+`,
+      pytestCode: `from playwright.sync_api import Page, expect
+
+
+def test_login_flow(page: Page):
+    page.goto("https://test.shop.com/login")
+    page.locator("#username").fill("admin")
+    page.locator("#password").fill("******")
+    page.locator("#loginBtn").click()
+    expect(page).to_have_title("首页")
+`,
       createdAt: '2026-06-18 10:30',
       steps: [
         { stepIndex: 1, actionType: 'navigate', title: '打开页面', target: 'https://test.shop.com/login', value: '', status: 'ok', screenshotRef: 'screenshots/rec_901/step-01.png', domSnapshotRef: 'dom/rec_901/step-01.html' },

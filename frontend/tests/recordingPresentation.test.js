@@ -21,8 +21,8 @@ test('statusLabel maps recording lifecycle states to Chinese UI labels', () => {
 test('availableRecordingActions exposes only valid manual lifecycle actions', () => {
   assert.deepEqual(availableRecordingActions({ status: 'draft' }), ['start', 'view']);
   assert.deepEqual(availableRecordingActions({ status: 'recording' }), ['stop', 'view']);
-  assert.deepEqual(availableRecordingActions({ status: 'script_review' }), ['convert', 'viewPytest', 'view']);
-  assert.deepEqual(availableRecordingActions({ status: 'converted' }), ['openDsl', 'viewPytest', 'view']);
+  assert.deepEqual(availableRecordingActions({ status: 'script_review' }), ['convert', 'viewRaw', 'viewPytest', 'view']);
+  assert.deepEqual(availableRecordingActions({ status: 'converted' }), ['openDsl', 'viewRaw', 'viewPytest', 'view']);
   assert.deepEqual(availableRecordingActions({ status: 'failed' }), ['retry', 'viewLog', 'view']);
 });
 
@@ -32,6 +32,7 @@ test('actionLabel keeps view read-only and names side-effect actions explicitly'
   assert.equal(actionLabel('stop'), '停止录制');
   assert.equal(actionLabel('convert'), '转 DSL');
   assert.equal(actionLabel('openDsl'), '打开 DSL');
+  assert.equal(actionLabel('viewRaw'), '查看原稿');
   assert.equal(actionLabel('viewPytest'), '查看 Pytest');
   assert.equal(actionLabel('retry'), '重新录制');
 });

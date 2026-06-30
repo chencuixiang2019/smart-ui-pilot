@@ -75,6 +75,8 @@ class RecordingControllerTest {
                 .andExpect(jsonPath("$.data.status").value("script_review"))
                 .andExpect(jsonPath("$.data.steps", hasSize(5)))
                 .andExpect(jsonPath("$.data.steps[1].actionType").value("input"))
+                .andExpect(jsonPath("$.data.rawRecordingDraft").value(containsString("原始录制稿")))
+                .andExpect(jsonPath("$.data.rawRecordingDraft").value(containsString("await page.goto('https://test.shop.com/login')")))
                 .andExpect(jsonPath("$.data.pytestCode").value(containsString("def test_login_flow")));
 
         mockMvc.perform(post("/api/recordings/" + id + "/convert-dsl"))

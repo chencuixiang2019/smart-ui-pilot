@@ -22,6 +22,7 @@ const ACTION_LABELS = {
   stop: '停止录制',
   convert: '转 DSL',
   openDsl: '打开 DSL',
+  viewRaw: '查看原稿',
   viewPytest: '查看 Pytest',
   retry: '重新录制',
   viewLog: '查看日志',
@@ -53,10 +54,10 @@ export function availableRecordingActions(recording) {
     return ['stop', 'view'];
   }
   if (status === 'script_review') {
-    return ['convert', 'viewPytest', 'view'];
+    return ['convert', 'viewRaw', 'viewPytest', 'view'];
   }
   if (status === 'converted') {
-    return ['openDsl', 'viewPytest', 'view'];
+    return ['openDsl', 'viewRaw', 'viewPytest', 'view'];
   }
   if (status === 'failed') {
     return ['retry', 'viewLog', 'view'];

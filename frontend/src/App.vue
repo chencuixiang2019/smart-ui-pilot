@@ -82,6 +82,7 @@ const browserOptions = [
 
 const recordingDetailTabs = [
   { key: 'details', label: '详情' },
+  { key: 'raw', label: '原始稿' },
   { key: 'pytest', label: 'Pytest' },
   { key: 'dsl', label: 'DSL' },
   { key: 'log', label: '日志' }
@@ -122,6 +123,7 @@ const filteredRecordings = computed(() => {
 });
 
 const selectedSteps = computed(() => selectedRecording.value?.steps || []);
+const selectedRawRecordingDraft = computed(() => selectedRecording.value?.rawRecordingDraft || '原始录制稿尚未生成。');
 const selectedPytestCode = computed(() => selectedRecording.value?.pytestCode || 'Pytest 代码尚未生成。');
 const selectedDslDraft = computed(() => selectedRecording.value?.dslDraft || 'DSL 草稿尚未生成。');
 const selectedRecordingLog = computed(() => {
@@ -263,6 +265,10 @@ function runRecordingAction(recording, action) {
   }
   if (action === 'viewPytest') {
     openRecordingDetail(recording, 'pytest');
+    return;
+  }
+  if (action === 'viewRaw') {
+    openRecordingDetail(recording, 'raw');
     return;
   }
   if (action === 'openDsl') {
@@ -753,6 +759,7 @@ onMounted(async () => {
             </label>
           </div>
 
+          <pre v-else-if="recordingDetailTab === 'raw'" class="code-block">{{ selectedRawRecordingDraft }}</pre>
           <pre v-else-if="recordingDetailTab === 'pytest'" class="code-block">{{ selectedPytestCode }}</pre>
           <pre v-else-if="recordingDetailTab === 'dsl'" class="code-block">{{ selectedDslDraft }}</pre>
           <pre v-else class="code-block">{{ selectedRecordingLog }}</pre>

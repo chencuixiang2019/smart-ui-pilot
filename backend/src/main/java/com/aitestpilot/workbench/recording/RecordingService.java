@@ -72,6 +72,7 @@ public class RecordingService {
         session.setTestPointCount(0);
         session.setDslScriptId(null);
         session.setDslDraft(null);
+        session.setRawRecordingDraft(null);
         session.setPytestCode(null);
         session.setFailureReason(null);
         session.setStatus("recording");
@@ -89,6 +90,7 @@ public class RecordingService {
         requireStatus(session, "recording");
         session.setSteps(mockSteps(session.getId(), session.getStartUrl()));
         session.setStepCount(session.getSteps().size());
+        session.setRawRecordingDraft(buildRawRecordingDraft(session));
         session.setPytestCode(buildPytestCode(session));
         session.setStatus("script_review");
         session.setStatusTone("warn");
@@ -141,6 +143,7 @@ public class RecordingService {
         session.setUpdatedAt(session.getCreatedAt());
         session.setSteps(mockSteps(id, session.getStartUrl()).subList(0, stepCount));
         session.setStepCount(session.getSteps().size());
+        session.setRawRecordingDraft(buildRawRecordingDraft(session));
         session.setPytestCode(buildPytestCode(session));
         return session;
     }
@@ -225,6 +228,49 @@ public class RecordingService {
         return builder.toString();
     }
 
+    private String buildRawRecordingDraft(RecordingSession session) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("// 原始录制稿：Playwright codegen captured before cleanup\n");
+        builder.append("import { test, expect } from '@playwright/test';\n\n");
+        builder.append("test('").append(jsString(session.getRecordingName())).append("', async ({ page }) => {\n");
+        if (session.getSteps() == null || session.getSteps().isEmpty()) {
+            builder.append("  await page.goto('").append(jsString(session.getStartUrl())).append("');\n");
+        } else {
+            for (RecordingStep step : session.getSteps()) {
+                appendRawRecordingStep(builder, step);
+            }
+        }
+        builder.append("});\n");
+        return builder.toString();
+    }
+
+    private void appendRawRecordingStep(StringBuilder builder, RecordingStep step) {
+        String actionType = step.getActionType();
+        if ("navigate".equals(actionType)) {
+            builder.append("  await page.goto('").append(jsString(step.getTarget())).append("');\n");
+            return;
+        }
+        if ("input".equals(actionType)) {
+            builder.append("  await page.locator('").append(jsString(step.getTarget())).append("').fill('")
+                    .append(jsString(step.getValue())).append("');\n");
+            return;
+        }
+        if ("click".equals(actionType)) {
+            builder.append("  await page.locator('").append(jsString(step.getTarget())).append("').click();\n");
+            return;
+        }
+        if ("assert".equals(actionType)) {
+            if ("page_title".equals(step.getTarget())) {
+                builder.append("  await expect(page).toHaveTitle('").append(jsString(step.getValue())).append("');\n");
+            } else {
+                builder.append("  await expect(page.locator('").append(jsString(step.getTarget()))
+                        .append("')).toContainText('").append(jsString(step.getValue())).append("');\n");
+            }
+            return;
+        }
+        builder.append("  // Unsupported raw action: ").append(defaultText(actionType, "unknown")).append("\n");
+    }
+
     private String buildPytestCode(RecordingSession session) {
         StringBuilder builder = new StringBuilder();
         builder.append("from playwright.sync_api import Page, expect\n\n\n");
@@ -271,6 +317,13 @@ public class RecordingService {
             return "";
         }
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private String jsString(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\").replace("'", "\\'");
     }
 
     private void validateCreate(CreateRecordingRequest request) {

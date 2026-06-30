@@ -35,6 +35,8 @@ class RecordingServiceTest {
         assertThat(stopped.getSteps().get(0).getActionType()).isEqualTo("navigate");
         assertThat(stopped.getSteps().get(0).getScreenshotRef()).contains("screenshots/");
         assertThat(stopped.getSteps().get(0).getDomSnapshotRef()).contains("dom/");
+        assertThat(stopped.getRawRecordingDraft()).contains("原始录制稿");
+        assertThat(stopped.getRawRecordingDraft()).contains("await page.goto('https://test.shop.com/login')");
         assertThat(stopped.getPytestCode()).contains("def test_login_flow");
         assertThat(stopped.getPytestCode()).contains("page.goto(\"https://test.shop.com/login\")");
 
@@ -42,6 +44,7 @@ class RecordingServiceTest {
         assertThat(converted.getStatus()).isEqualTo("converted");
         assertThat(converted.getDslScriptId()).startsWith("dsl_");
         assertThat(converted.getDslDraft()).contains("navigate");
+        assertThat(converted.getRawRecordingDraft()).contains("await page.locator('#loginBtn').click()");
         assertThat(converted.getPytestCode()).contains("page.locator(\"#loginBtn\").click()");
     }
 
@@ -105,6 +108,7 @@ class RecordingServiceTest {
         assertThat(retried.getFailureReason()).isNull();
         assertThat(retried.getSteps()).isEmpty();
         assertThat(retried.getStepCount()).isZero();
+        assertThat(retried.getRawRecordingDraft()).isNull();
         assertThat(launcher.launchedRecordingId).isEqualTo("rec_902");
     }
 

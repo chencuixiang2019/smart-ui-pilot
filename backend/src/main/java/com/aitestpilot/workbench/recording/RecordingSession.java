@@ -21,6 +21,7 @@ public class RecordingSession {
     private int testPointCount;
     private String dslScriptId;
     private String dslDraft;
+    private String rawRecordingDraft;
     private String pytestCode;
     private String failureReason;
     private String browserLaunchUrl;
@@ -157,6 +158,14 @@ public class RecordingSession {
 
     public void setDslDraft(String dslDraft) {
         this.dslDraft = dslDraft;
+    }
+
+    public String getRawRecordingDraft() {
+        return rawRecordingDraft;
+    }
+
+    public void setRawRecordingDraft(String rawRecordingDraft) {
+        this.rawRecordingDraft = rawRecordingDraft;
     }
 
     public String getPytestCode() {
