@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  actionLabel,
   availableRecordingActions,
   buildCapturePolicy,
   modeLabel,
@@ -18,10 +19,21 @@ test('statusLabel maps recording lifecycle states to Chinese UI labels', () => {
 });
 
 test('availableRecordingActions exposes only valid manual lifecycle actions', () => {
-  assert.deepEqual(availableRecordingActions({ status: 'recording' }), ['view', 'stop']);
-  assert.deepEqual(availableRecordingActions({ status: 'script_review' }), ['view', 'convert']);
-  assert.deepEqual(availableRecordingActions({ status: 'converted' }), ['view', 'openDsl']);
-  assert.deepEqual(availableRecordingActions({ status: 'failed' }), ['view']);
+  assert.deepEqual(availableRecordingActions({ status: 'draft' }), ['start', 'view']);
+  assert.deepEqual(availableRecordingActions({ status: 'recording' }), ['stop', 'view']);
+  assert.deepEqual(availableRecordingActions({ status: 'script_review' }), ['convert', 'viewPytest', 'view']);
+  assert.deepEqual(availableRecordingActions({ status: 'converted' }), ['openDsl', 'viewPytest', 'view']);
+  assert.deepEqual(availableRecordingActions({ status: 'failed' }), ['retry', 'viewLog', 'view']);
+});
+
+test('actionLabel keeps view read-only and names side-effect actions explicitly', () => {
+  assert.equal(actionLabel('view'), '查看');
+  assert.equal(actionLabel('start'), '开始录制');
+  assert.equal(actionLabel('stop'), '停止录制');
+  assert.equal(actionLabel('convert'), '转 DSL');
+  assert.equal(actionLabel('openDsl'), '打开 DSL');
+  assert.equal(actionLabel('viewPytest'), '查看 Pytest');
+  assert.equal(actionLabel('retry'), '重新录制');
 });
 
 test('labels and capture policy normalize modal selections', () => {

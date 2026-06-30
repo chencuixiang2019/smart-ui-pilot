@@ -4,6 +4,7 @@ import {
   convertRecordingToDsl,
   createAndStartManualRecording,
   fetchRecordingCenter,
+  startRecording,
   stopRecording
 } from '../src/services/recordingApi.js';
 
@@ -94,4 +95,28 @@ test('stopRecording and convertRecordingToDsl call lifecycle endpoints', async (
     'POST /api/recordings/rec_100/stop',
     'POST /api/recordings/rec_100/convert-dsl'
   ]);
+});
+
+test('startRecording calls the existing lifecycle start endpoint', async () => {
+  const calls = [];
+  const fetcher = async (url, options = {}) => {
+    calls.push(`${options.method || 'GET'} ${url}`);
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          id: 'rec_100',
+          status: 'recording',
+          codegenLaunchStatus: 'started'
+        }
+      })
+    };
+  };
+
+  const started = await startRecording('rec_100', fetcher);
+
+  assert.equal(started.status, 'recording');
+  assert.equal(started.codegenLaunchStatus, 'started');
+  assert.deepEqual(calls, ['POST /api/recordings/rec_100/start']);
 });

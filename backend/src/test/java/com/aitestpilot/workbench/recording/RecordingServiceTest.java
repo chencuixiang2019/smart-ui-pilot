@@ -35,11 +35,14 @@ class RecordingServiceTest {
         assertThat(stopped.getSteps().get(0).getActionType()).isEqualTo("navigate");
         assertThat(stopped.getSteps().get(0).getScreenshotRef()).contains("screenshots/");
         assertThat(stopped.getSteps().get(0).getDomSnapshotRef()).contains("dom/");
+        assertThat(stopped.getPytestCode()).contains("def test_login_flow");
+        assertThat(stopped.getPytestCode()).contains("page.goto(\"https://test.shop.com/login\")");
 
         RecordingSession converted = service.convertDsl(draft.getId());
         assertThat(converted.getStatus()).isEqualTo("converted");
         assertThat(converted.getDslScriptId()).startsWith("dsl_");
         assertThat(converted.getDslDraft()).contains("navigate");
+        assertThat(converted.getPytestCode()).contains("page.locator(\"#loginBtn\").click()");
     }
 
     @Test
@@ -85,6 +88,24 @@ class RecordingServiceTest {
         assertThat(recording.getBrowserLaunchUrl()).startsWith("playwright-codegen://record/");
         assertThat(recording.getCodegenLaunchStatus()).isEqualTo("started");
         assertThat(recording.getCodegenLaunchCommand()).contains("playwright codegen --browser chromium https://test.shop.com/login");
+    }
+
+    @Test
+    void failedRecordingCanBeRetriedWithPlaywrightCodegen() {
+        FakeCodegenLauncher launcher = new FakeCodegenLauncher();
+        RecordingService service = new RecordingService(launcher);
+
+        RecordingSession failed = service.get("rec_902");
+        assertThat(failed.getStatus()).isEqualTo("failed");
+        assertThat(failed.getFailureReason()).isNotBlank();
+
+        RecordingSession retried = service.start(failed.getId());
+
+        assertThat(retried.getStatus()).isEqualTo("recording");
+        assertThat(retried.getFailureReason()).isNull();
+        assertThat(retried.getSteps()).isEmpty();
+        assertThat(retried.getStepCount()).isZero();
+        assertThat(launcher.launchedRecordingId).isEqualTo("rec_902");
     }
 
     private static class FakeCodegenLauncher implements PlaywrightCodegenLauncher {

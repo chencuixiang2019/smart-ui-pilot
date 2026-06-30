@@ -5,10 +5,12 @@ import {
   createAndStartManualRecording,
   fallbackRecordingCenter,
   fetchRecordingCenter,
+  startRecording,
   stopRecording
 } from './services/recordingApi.js';
 import { fetchWorkbenchSummary } from './services/workbenchApi.js';
 import {
+  actionLabel,
   availableRecordingActions,
   buildCapturePolicy,
   modeLabel,
@@ -22,6 +24,8 @@ const recordingLoading = ref(false);
 const recordingBusy = ref(false);
 const recordingError = ref('');
 const showManualModal = ref(false);
+const showRecordingDetail = ref(false);
+const recordingDetailTab = ref('details');
 const recordingSearch = ref('');
 const selectedRecording = ref(null);
 const captureSelections = ref(['screenshots', 'domSnapshots']);
@@ -76,6 +80,13 @@ const browserOptions = [
   { value: 'webkit', label: 'WebKit' }
 ];
 
+const recordingDetailTabs = [
+  { key: 'details', label: '详情' },
+  { key: 'pytest', label: 'Pytest' },
+  { key: 'dsl', label: 'DSL' },
+  { key: 'log', label: '日志' }
+];
+
 const currentTitle = computed(() => pageMeta[activePage.value]?.[0] || '工作台');
 const currentDesc = computed(() => pageMeta[activePage.value]?.[1] || '');
 
@@ -111,6 +122,24 @@ const filteredRecordings = computed(() => {
 });
 
 const selectedSteps = computed(() => selectedRecording.value?.steps || []);
+const selectedPytestCode = computed(() => selectedRecording.value?.pytestCode || 'Pytest 代码尚未生成。');
+const selectedDslDraft = computed(() => selectedRecording.value?.dslDraft || 'DSL 草稿尚未生成。');
+const selectedRecordingLog = computed(() => {
+  const recording = selectedRecording.value;
+  if (!recording) {
+    return '暂无录制日志。';
+  }
+
+  const lines = [
+    recording.failureReason ? `失败原因：${recording.failureReason}` : '',
+    recording.codegenLaunchStatus ? `Codegen 状态：${recording.codegenLaunchStatus}` : '',
+    recording.codegenLaunchMessage ? `Codegen 消息：${recording.codegenLaunchMessage}` : '',
+    recording.codegenLaunchCommand ? `启动命令：${recording.codegenLaunchCommand}` : '',
+    recording.browserLaunchUrl ? `启动地址：${recording.browserLaunchUrl}` : ''
+  ].filter(Boolean);
+
+  return lines.length ? lines.join('\n') : '暂无录制日志。';
+});
 
 function switchPage(page) {
   activePage.value = page;
@@ -142,6 +171,16 @@ function selectRecording(recording) {
   selectedRecording.value = recording;
 }
 
+function openRecordingDetail(recording, tab = 'details') {
+  selectRecording(recording);
+  recordingDetailTab.value = tab;
+  showRecordingDetail.value = true;
+}
+
+function closeRecordingDetail() {
+  showRecordingDetail.value = false;
+}
+
 function applySessionUpdate(session) {
   const recordings = recordingCenter.value.recordings || [];
   const index = recordings.findIndex((item) => item.id === session.id);
@@ -167,6 +206,21 @@ async function submitManualRecording() {
     selectedRecording.value = recordingCenter.value.recordings.find((item) => item.id === session.id) || session;
   } catch (error) {
     recordingError.value = error.message || '创建录制失败，请检查后端服务。';
+  } finally {
+    recordingBusy.value = false;
+  }
+}
+
+async function startSelectedRecording(recording) {
+  recordingBusy.value = true;
+  recordingError.value = '';
+  try {
+    const session = await startRecording(recording.id);
+    applySessionUpdate(session);
+    await loadRecordingCenter();
+    selectedRecording.value = recordingCenter.value.recordings.find((item) => item.id === session.id) || session;
+  } catch (error) {
+    recordingError.value = error.message || '启动录制失败。';
   } finally {
     recordingBusy.value = false;
   }
@@ -202,21 +256,25 @@ async function convertSelectedRecording(recording) {
   }
 }
 
-function actionLabel(action) {
-  return {
-    view: '查看',
-    stop: '停止',
-    convert: '转 DSL',
-    openDsl: '打开 DSL'
-  }[action];
-}
-
 function runRecordingAction(recording, action) {
-  if (action === 'view' || action === 'openDsl') {
-    selectRecording(recording);
-    if (action === 'openDsl') {
-      activePage.value = 'dsl';
-    }
+  if (action === 'view') {
+    openRecordingDetail(recording, 'details');
+    return;
+  }
+  if (action === 'viewPytest') {
+    openRecordingDetail(recording, 'pytest');
+    return;
+  }
+  if (action === 'openDsl') {
+    openRecordingDetail(recording, 'dsl');
+    return;
+  }
+  if (action === 'viewLog') {
+    openRecordingDetail(recording, 'log');
+    return;
+  }
+  if (action === 'start' || action === 'retry') {
+    startSelectedRecording(recording);
     return;
   }
   if (action === 'stop') {
@@ -637,6 +695,69 @@ onMounted(async () => {
           </button>
         </div>
       </form>
+    </div>
+
+    <div v-if="showRecordingDetail" class="modal-backdrop" @click.self="closeRecordingDetail">
+      <section class="modal artifact-modal">
+        <div class="modal-head">
+          <div>
+            <h2>{{ selectedRecording?.recordingName || '录制详情' }}</h2>
+            <p>{{ selectedRecording?.appName || '-' }} / {{ selectedRecording?.envName || '-' }} / {{ statusLabel(selectedRecording?.status) }}</p>
+          </div>
+          <button class="icon-btn" title="关闭" type="button" @click="closeRecordingDetail">×</button>
+        </div>
+
+        <div class="tabs artifact-tabs">
+          <button
+            v-for="tab in recordingDetailTabs"
+            :key="tab.key"
+            class="tab-btn"
+            :class="{ active: recordingDetailTab === tab.key }"
+            type="button"
+            :aria-pressed="recordingDetailTab === tab.key"
+            @click="recordingDetailTab = tab.key"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <div class="modal-body artifact-body">
+          <div v-if="recordingDetailTab === 'details'" class="detail-grid">
+            <label>
+              <span>录制 ID</span>
+              <strong>{{ selectedRecording?.id || '-' }}</strong>
+            </label>
+            <label>
+              <span>起始 URL</span>
+              <strong>{{ selectedRecording?.startUrl || '-' }}</strong>
+            </label>
+            <label>
+              <span>浏览器</span>
+              <strong>{{ selectedRecording?.browserType || '-' }}</strong>
+            </label>
+            <label>
+              <span>步骤数</span>
+              <strong>{{ selectedRecording?.stepCount ?? 0 }}</strong>
+            </label>
+            <label>
+              <span>录制时间</span>
+              <strong>{{ selectedRecording?.createdAt || '-' }}</strong>
+            </label>
+            <label>
+              <span>更新时间</span>
+              <strong>{{ selectedRecording?.updatedAt || '-' }}</strong>
+            </label>
+            <label class="span-2">
+              <span>DSL 产物</span>
+              <strong>{{ selectedRecording?.dslScriptId || '待生成' }}</strong>
+            </label>
+          </div>
+
+          <pre v-else-if="recordingDetailTab === 'pytest'" class="code-block">{{ selectedPytestCode }}</pre>
+          <pre v-else-if="recordingDetailTab === 'dsl'" class="code-block">{{ selectedDslDraft }}</pre>
+          <pre v-else class="code-block">{{ selectedRecordingLog }}</pre>
+        </div>
+      </section>
     </div>
   </div>
 </template>

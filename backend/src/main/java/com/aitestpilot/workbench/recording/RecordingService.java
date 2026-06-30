@@ -65,8 +65,15 @@ public class RecordingService {
 
     public synchronized RecordingSession start(String id) {
         RecordingSession session = get(id);
-        requireStatus(session, "draft");
+        requireStatus(session, "draft", "failed");
         CodegenLaunch launch = codegenLauncher.launch(session);
+        session.setSteps(new ArrayList<RecordingStep>());
+        session.setStepCount(0);
+        session.setTestPointCount(0);
+        session.setDslScriptId(null);
+        session.setDslDraft(null);
+        session.setPytestCode(null);
+        session.setFailureReason(null);
         session.setStatus("recording");
         session.setStatusTone("run");
         session.setBrowserLaunchUrl(launch.getLaunchUrl());
@@ -82,6 +89,7 @@ public class RecordingService {
         requireStatus(session, "recording");
         session.setSteps(mockSteps(session.getId(), session.getStartUrl()));
         session.setStepCount(session.getSteps().size());
+        session.setPytestCode(buildPytestCode(session));
         session.setStatus("script_review");
         session.setStatusTone("warn");
         session.setUpdatedAt(now());
@@ -133,6 +141,7 @@ public class RecordingService {
         session.setUpdatedAt(session.getCreatedAt());
         session.setSteps(mockSteps(id, session.getStartUrl()).subList(0, stepCount));
         session.setStepCount(session.getSteps().size());
+        session.setPytestCode(buildPytestCode(session));
         return session;
     }
 
@@ -216,6 +225,54 @@ public class RecordingService {
         return builder.toString();
     }
 
+    private String buildPytestCode(RecordingSession session) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("from playwright.sync_api import Page, expect\n\n\n");
+        builder.append("def test_login_flow(page: Page):\n");
+        if (session.getSteps() == null || session.getSteps().isEmpty()) {
+            builder.append("    page.goto(\"").append(pyString(session.getStartUrl())).append("\")\n");
+            return builder.toString();
+        }
+        for (RecordingStep step : session.getSteps()) {
+            appendPytestStep(builder, step);
+        }
+        return builder.toString();
+    }
+
+    private void appendPytestStep(StringBuilder builder, RecordingStep step) {
+        String actionType = step.getActionType();
+        if ("navigate".equals(actionType)) {
+            builder.append("    page.goto(\"").append(pyString(step.getTarget())).append("\")\n");
+            return;
+        }
+        if ("input".equals(actionType)) {
+            builder.append("    page.locator(\"").append(pyString(step.getTarget())).append("\").fill(\"")
+                    .append(pyString(step.getValue())).append("\")\n");
+            return;
+        }
+        if ("click".equals(actionType)) {
+            builder.append("    page.locator(\"").append(pyString(step.getTarget())).append("\").click()\n");
+            return;
+        }
+        if ("assert".equals(actionType)) {
+            if ("page_title".equals(step.getTarget())) {
+                builder.append("    expect(page).to_have_title(\"").append(pyString(step.getValue())).append("\")\n");
+            } else {
+                builder.append("    expect(page.locator(\"").append(pyString(step.getTarget()))
+                        .append("\")).to_contain_text(\"").append(pyString(step.getValue())).append("\")\n");
+            }
+            return;
+        }
+        builder.append("    # Unsupported recorded action: ").append(defaultText(actionType, "unknown")).append("\n");
+    }
+
+    private String pyString(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
     private void validateCreate(CreateRecordingRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("Create recording request is required");
@@ -237,11 +294,15 @@ public class RecordingService {
         }
     }
 
-    private void requireStatus(RecordingSession session, String requiredStatus) {
-        if (!requiredStatus.equals(session.getStatus())) {
-            throw new IllegalStateException("Recording " + session.getId() + " must be " + requiredStatus
-                    + " but was " + session.getStatus());
+    private void requireStatus(RecordingSession session, String... requiredStatuses) {
+        for (String requiredStatus : requiredStatuses) {
+            if (requiredStatus.equals(session.getStatus())) {
+                return;
+            }
         }
+        String requiredStatusText = String.join(" or ", requiredStatuses);
+        throw new IllegalStateException("Recording " + session.getId() + " must be " + requiredStatusText
+                + " but was " + session.getStatus());
     }
 
     private boolean isHttpUrl(String value) {

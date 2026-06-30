@@ -17,6 +17,17 @@ const STEP_STATUS_LABELS = {
   bad: '失败'
 };
 
+const ACTION_LABELS = {
+  start: '开始录制',
+  stop: '停止录制',
+  convert: '转 DSL',
+  openDsl: '打开 DSL',
+  viewPytest: '查看 Pytest',
+  retry: '重新录制',
+  viewLog: '查看日志',
+  view: '查看'
+};
+
 export function statusLabel(status) {
   return STATUS_LABELS[status] || status || '-';
 }
@@ -29,16 +40,26 @@ export function stepStatusLabel(status) {
   return STEP_STATUS_LABELS[status] || status || '-';
 }
 
+export function actionLabel(action) {
+  return ACTION_LABELS[action] || action || '-';
+}
+
 export function availableRecordingActions(recording) {
   const status = recording?.status;
+  if (status === 'draft') {
+    return ['start', 'view'];
+  }
   if (status === 'recording') {
-    return ['view', 'stop'];
+    return ['stop', 'view'];
   }
   if (status === 'script_review') {
-    return ['view', 'convert'];
+    return ['convert', 'viewPytest', 'view'];
   }
   if (status === 'converted') {
-    return ['view', 'openDsl'];
+    return ['openDsl', 'viewPytest', 'view'];
+  }
+  if (status === 'failed') {
+    return ['retry', 'viewLog', 'view'];
   }
   return ['view'];
 }

@@ -98,6 +98,10 @@ export async function createAndStartManualRecording(input, fetcher = globalThis.
   return postJson(fetcher, `/api/recordings/${created.id}/start`);
 }
 
+export async function startRecording(id, fetcher = globalThis.fetch) {
+  return postJson(fetcher, `/api/recordings/${id}/start`);
+}
+
 export async function stopRecording(id, fetcher = globalThis.fetch) {
   return postJson(fetcher, `/api/recordings/${id}/stop`);
 }
