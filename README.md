@@ -1,4 +1,6 @@
-# AI TestPilot Workbench
+# smart-ui-pilot
+
+AI TestPilot Workbench prototype for generating and managing UI test assets.
 
 This workspace contains the first workbench slice split into a Vue frontend and a Spring Boot backend.
 
