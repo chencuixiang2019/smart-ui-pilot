@@ -5,11 +5,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -22,8 +26,21 @@ class RecordingControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @MockBean
+    private PlaywrightCodegenLauncher codegenLauncher;
+
     @Test
     void manualRecordingEndpointFlowMatchesMvpLoop() throws Exception {
+        when(codegenLauncher.launch(any(RecordingSession.class)))
+                .thenAnswer(invocation -> {
+                    RecordingSession session = invocation.getArgument(0);
+                    return CodegenLaunch.started(
+                            "playwright-codegen://record/" + session.getId() + "?url=" + session.getStartUrl(),
+                            "playwright codegen --browser " + session.getBrowserType() + " " + session.getStartUrl(),
+                            "codegen popup requested"
+                    );
+                });
+
         String body = "{"
                 + "\"recordingMode\":\"manual\","
                 + "\"appId\":\"app_001\","
@@ -49,7 +66,9 @@ class RecordingControllerTest {
         mockMvc.perform(post("/api/recordings/" + id + "/start"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("recording"))
-                .andExpect(jsonPath("$.data.browserLaunchUrl").value(startsWith("mock-playwright://record/")));
+                .andExpect(jsonPath("$.data.browserLaunchUrl").value(startsWith("playwright-codegen://record/")))
+                .andExpect(jsonPath("$.data.codegenLaunchStatus").value("started"))
+                .andExpect(jsonPath("$.data.codegenLaunchCommand").value(containsString("playwright codegen --browser chromium")));
 
         mockMvc.perform(post("/api/recordings/" + id + "/stop"))
                 .andExpect(status().isOk())

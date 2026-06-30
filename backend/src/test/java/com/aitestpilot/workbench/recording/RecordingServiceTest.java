@@ -9,7 +9,7 @@ class RecordingServiceTest {
 
     @Test
     void manualRecordingMovesThroughStartStopAndConvertFlow() {
-        RecordingService service = new RecordingService();
+        RecordingService service = new RecordingService(new FakeCodegenLauncher());
 
         CreateRecordingRequest request = new CreateRecordingRequest();
         request.setRecordingMode("manual");
@@ -44,7 +44,7 @@ class RecordingServiceTest {
 
     @Test
     void rejectsInvalidLifecycleTransitions() {
-        RecordingService service = new RecordingService();
+        RecordingService service = new RecordingService(new FakeCodegenLauncher());
 
         CreateRecordingRequest request = new CreateRecordingRequest();
         request.setRecordingMode("manual");
@@ -60,5 +60,48 @@ class RecordingServiceTest {
         assertThatThrownBy(() -> service.convertDsl(draft.getId()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("script_review");
+    }
+
+    @Test
+    void startManualRecordingLaunchesPlaywrightCodegen() {
+        FakeCodegenLauncher launcher = new FakeCodegenLauncher();
+        RecordingService service = new RecordingService(launcher);
+
+        CreateRecordingRequest request = new CreateRecordingRequest();
+        request.setRecordingMode("manual");
+        request.setAppId("app_001");
+        request.setEnvId("env_test");
+        request.setRecordingName("登录流程录制");
+        request.setStartUrl("https://test.shop.com/login");
+        request.setBrowserType("chromium");
+        request.setCapturePolicy(CapturePolicy.keyScreenshotAndDom());
+
+        RecordingSession draft = service.createManual(request);
+        RecordingSession recording = service.start(draft.getId());
+
+        assertThat(launcher.launchedRecordingId).isEqualTo(draft.getId());
+        assertThat(launcher.launchedUrl).isEqualTo("https://test.shop.com/login");
+        assertThat(launcher.launchedBrowser).isEqualTo("chromium");
+        assertThat(recording.getBrowserLaunchUrl()).startsWith("playwright-codegen://record/");
+        assertThat(recording.getCodegenLaunchStatus()).isEqualTo("started");
+        assertThat(recording.getCodegenLaunchCommand()).contains("playwright codegen --browser chromium https://test.shop.com/login");
+    }
+
+    private static class FakeCodegenLauncher implements PlaywrightCodegenLauncher {
+        private String launchedRecordingId;
+        private String launchedUrl;
+        private String launchedBrowser;
+
+        @Override
+        public CodegenLaunch launch(RecordingSession session) {
+            launchedRecordingId = session.getId();
+            launchedUrl = session.getStartUrl();
+            launchedBrowser = session.getBrowserType();
+            return CodegenLaunch.started(
+                    "playwright-codegen://record/" + session.getId() + "?url=" + session.getStartUrl(),
+                    "playwright codegen --browser " + session.getBrowserType() + " " + session.getStartUrl(),
+                    "codegen popup requested"
+            );
+        }
     }
 }

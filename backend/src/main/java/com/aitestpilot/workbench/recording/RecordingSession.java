@@ -23,6 +23,9 @@ public class RecordingSession {
     private String dslDraft;
     private String failureReason;
     private String browserLaunchUrl;
+    private String codegenLaunchStatus;
+    private String codegenLaunchCommand;
+    private String codegenLaunchMessage;
     private String createdAt;
     private String updatedAt;
     private List<RecordingStep> steps = new ArrayList<RecordingStep>();
@@ -169,6 +172,30 @@ public class RecordingSession {
 
     public void setBrowserLaunchUrl(String browserLaunchUrl) {
         this.browserLaunchUrl = browserLaunchUrl;
+    }
+
+    public String getCodegenLaunchStatus() {
+        return codegenLaunchStatus;
+    }
+
+    public void setCodegenLaunchStatus(String codegenLaunchStatus) {
+        this.codegenLaunchStatus = codegenLaunchStatus;
+    }
+
+    public String getCodegenLaunchCommand() {
+        return codegenLaunchCommand;
+    }
+
+    public void setCodegenLaunchCommand(String codegenLaunchCommand) {
+        this.codegenLaunchCommand = codegenLaunchCommand;
+    }
+
+    public String getCodegenLaunchMessage() {
+        return codegenLaunchMessage;
+    }
+
+    public void setCodegenLaunchMessage(String codegenLaunchMessage) {
+        this.codegenLaunchMessage = codegenLaunchMessage;
     }
 
     public String getCreatedAt() {

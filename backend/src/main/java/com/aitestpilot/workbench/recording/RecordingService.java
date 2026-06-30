@@ -17,8 +17,10 @@ public class RecordingService {
 
     private final Map<String, RecordingSession> sessions = new LinkedHashMap<String, RecordingSession>();
     private final AtomicInteger sequence = new AtomicInteger(1000);
+    private final PlaywrightCodegenLauncher codegenLauncher;
 
-    public RecordingService() {
+    public RecordingService(PlaywrightCodegenLauncher codegenLauncher) {
+        this.codegenLauncher = codegenLauncher;
         seed();
     }
 
@@ -64,9 +66,13 @@ public class RecordingService {
     public synchronized RecordingSession start(String id) {
         RecordingSession session = get(id);
         requireStatus(session, "draft");
+        CodegenLaunch launch = codegenLauncher.launch(session);
         session.setStatus("recording");
         session.setStatusTone("run");
-        session.setBrowserLaunchUrl("mock-playwright://record/" + session.getId() + "?url=" + session.getStartUrl());
+        session.setBrowserLaunchUrl(launch.getLaunchUrl());
+        session.setCodegenLaunchStatus(launch.getStatus());
+        session.setCodegenLaunchCommand(launch.getCommand());
+        session.setCodegenLaunchMessage(launch.getMessage());
         session.setUpdatedAt(now());
         return session;
     }

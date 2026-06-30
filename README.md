@@ -37,6 +37,8 @@ Manual recording endpoints:
 
 The current MVP implementation keeps recordings in memory and mocks the browser worker output. Stopping a session produces deterministic steps, key screenshot references, and DOM snapshot references.
 
+Starting a manual recording launches `playwright codegen` from the backend. The launcher looks for Playwright in this order: `frontend/node_modules/.bin`, `PLAYWRIGHT_CLI_PATH` / `-Daitestpilot.playwright.cli`, `PATH`, then the bundled Codex runtime. For a standalone IDE run, install it with `npm install -D playwright` under `frontend` if it is not already on `PATH`.
+
 ## Frontend
 
 Install dependencies:
