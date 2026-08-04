@@ -9,6 +9,7 @@ import java.util.Base64;
 
 public final class PasswordHasher {
     private static final int ITERATIONS = 65536;
+    private static final int MAX_ITERATIONS = 1_000_000;
     private static final int KEY_LENGTH = 256;
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -19,10 +20,14 @@ public final class PasswordHasher {
         RANDOM.nextBytes(salt);
         try {
             PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, ITERATIONS, KEY_LENGTH);
-            byte[] encoded = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                    .generateSecret(spec).getEncoded();
-            return "pbkdf2$" + ITERATIONS + "$" + Base64.getEncoder().encodeToString(salt)
-                    + "$" + Base64.getEncoder().encodeToString(encoded);
+            try {
+                byte[] encoded = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                        .generateSecret(spec).getEncoded();
+                return "pbkdf2$" + ITERATIONS + "$" + Base64.getEncoder().encodeToString(salt)
+                        + "$" + Base64.getEncoder().encodeToString(encoded);
+            } finally {
+                spec.clearPassword();
+            }
         } catch (GeneralSecurityException error) {
             throw new IllegalStateException("password hashing is unavailable", error);
         }
@@ -35,9 +40,10 @@ public final class PasswordHasher {
 
         try {
             int iterations = Integer.parseInt(parts[1]);
+            if (iterations <= 0 || iterations > MAX_ITERATIONS) return false;
             byte[] salt = Base64.getDecoder().decode(parts[2]);
             byte[] expected = Base64.getDecoder().decode(parts[3]);
-            if (iterations <= 0 || salt.length == 0 || expected.length == 0) return false;
+            if (salt.length == 0 || expected.length == 0) return false;
 
             PBEKeySpec spec = new PBEKeySpec(rawPassword.toCharArray(), salt, iterations, expected.length * 8);
             try {

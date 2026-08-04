@@ -149,7 +149,7 @@ public class UserManagementService {
         user.setPasswordHash(PasswordHasher.hash(password));
         user.setMustChangePassword(true);
         user.setUpdatedAt(now());
-        audit("password_reset", "user", user.getId(), user.getName(), "重置本地登录密码，首次登录必须修改");
+        audit("password_reset", "user", user.getId(), user.getName(), "重置本地登录密码，首次登录不强制修改");
         persist();
         return new PasswordResetResult(user.getId(), password, true);
     }
