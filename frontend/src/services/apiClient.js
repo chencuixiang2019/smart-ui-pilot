@@ -37,8 +37,15 @@ export async function fetchCsrfToken(fetcher = globalThis.fetch) {
   }
 
   const data = payload?.success ? payload.data : payload;
-  setCsrfToken(data?.token, data?.headerName);
-  return data;
+  const token = typeof data?.token === 'string' ? data.token.trim() : '';
+  const headerName = typeof data?.headerName === 'string' ? data.headerName.trim() : '';
+  if (!token || !headerName) {
+    setCsrfToken(null);
+    throw new Error('Invalid CSRF response: token and headerName are required');
+  }
+
+  setCsrfToken(token, headerName);
+  return { ...data, token, headerName };
 }
 
 export async function apiFetch(url, options = {}, fetcher = globalThis.fetch) {

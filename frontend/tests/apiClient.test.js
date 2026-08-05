@@ -46,6 +46,38 @@ test('apiFetch fetches CSRF before an unsafe request and includes credentials', 
   assert.equal(calls[1].options.headers['X-CSRF-TOKEN'], 'test-csrf-token');
 });
 
+test('apiFetch rejects malformed CSRF payloads without issuing the unsafe request', async () => {
+  const { apiFetch, setCsrfToken } = await loadApiClient();
+  setCsrfToken(null);
+
+  const malformedPayloads = [
+    { headerName: 'X-CSRF-TOKEN' },
+    { headerName: 'X-CSRF-TOKEN', token: ' ' },
+    { headerName: ' ', token: 'placeholder' }
+  ];
+
+  for (const data of malformedPayloads) {
+    let targetCallCount = 0;
+    const fetcher = async (url) => {
+      if (url === '/api/auth/csrf') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data })
+        };
+      }
+      targetCallCount += 1;
+      return { ok: true, status: 200, json: async () => ({ success: true }) };
+    };
+
+    await assert.rejects(
+      apiFetch('/api/recordings', { method: 'POST' }, fetcher),
+      /CSRF/i
+    );
+    assert.equal(targetCallCount, 0);
+  }
+});
+
 test('apiFetch sends each unauthorized response to the unauthorized handler once', async () => {
   const { apiFetch, setCsrfToken, setUnauthorizedHandler, setForbiddenHandler } = await loadApiClient();
   assert.equal(typeof apiFetch, 'function');

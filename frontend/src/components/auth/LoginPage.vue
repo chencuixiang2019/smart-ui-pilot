@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue';
-import { login } from '../../services/authApi.js';
+import { authenticationErrorMessage, login } from '../../services/authApi.js';
 
 const emit = defineEmits(['authenticated']);
 const username = ref('');
@@ -24,7 +24,7 @@ async function submitLogin() {
     const user = await login({ username: username.value, password: password.value });
     emit('authenticated', user);
   } catch (error) {
-    errorMessage.value = error?.message || '登录失败，请稍后重试';
+    errorMessage.value = authenticationErrorMessage(error, '登录失败，请稍后重试');
   } finally {
     isSubmitting.value = false;
   }

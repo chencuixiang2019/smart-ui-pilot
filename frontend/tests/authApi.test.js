@@ -13,6 +13,19 @@ async function resetCsrfToken() {
   setCsrfToken?.(null);
 }
 
+function loginFetcher(loginResponse) {
+  return async (url) => {
+    if (url === '/api/auth/csrf') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { headerName: 'X-CSRF-TOKEN', token: 'test-csrf-token' } })
+      };
+    }
+    return loginResponse;
+  };
+}
+
 test('bootstrapAuthentication gets CSRF before requesting the current user', async () => {
   const { bootstrapAuthentication } = await loadAuthApi();
   assert.equal(typeof bootstrapAuthentication, 'function');
@@ -76,6 +89,13 @@ test('logout posts through the API client with the in-memory CSRF header', async
   const calls = [];
   const fetcher = async (url, options = {}) => {
     calls.push({ url, options });
+    if (url === '/api/auth/csrf') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { headerName: 'X-CSRF-TOKEN', token: 'test-csrf-token' } })
+      };
+    }
     return { ok: true, status: 200, json: async () => ({ success: true, data: null }) };
   };
 
@@ -84,4 +104,61 @@ test('logout posts through the API client with the in-memory CSRF header', async
   assert.deepEqual(calls.map((call) => call.url), ['/api/auth/csrf', '/api/auth/logout']);
   assert.equal(calls[1].options.method, 'POST');
   assert.equal(calls[1].options.credentials, 'include');
+});
+
+test('login rejects malformed authentication JSON with a Chinese protocol error', async () => {
+  const { login } = await loadAuthApi();
+  await resetCsrfToken();
+  const fetcher = loginFetcher({
+    ok: true,
+    status: 200,
+    json: async () => { throw new SyntaxError('Unexpected token'); }
+  });
+
+  await assert.rejects(
+    login({ username: 'qa-user', password: 'test-password' }, fetcher),
+    /认证服务返回异常，请稍后重试/
+  );
+});
+
+test('login normalizes an HTTP failure without a Chinese message', async () => {
+  const { login } = await loadAuthApi();
+  await resetCsrfToken();
+  const fetcher = loginFetcher({
+    ok: false,
+    status: 500,
+    json: async () => ({ success: false, message: 'Internal Server Error' })
+  });
+
+  await assert.rejects(
+    login({ username: 'qa-user', password: 'test-password' }, fetcher),
+    /认证请求失败，请稍后重试/
+  );
+});
+
+test('login preserves a Chinese backend business message', async () => {
+  const { login } = await loadAuthApi();
+  await resetCsrfToken();
+  const fetcher = loginFetcher({
+    ok: false,
+    status: 401,
+    json: async () => ({ success: false, message: '用户名或密码错误' })
+  });
+
+  await assert.rejects(
+    login({ username: 'qa-user', password: 'test-password' }, fetcher),
+    (error) => error.message === '用户名或密码错误'
+  );
+});
+
+test('login normalizes transport failures instead of exposing raw English errors', async () => {
+  const { login } = await loadAuthApi();
+  await resetCsrfToken();
+
+  await assert.rejects(
+    login({ username: 'qa-user', password: 'test-password' }, async () => {
+      throw new TypeError('Failed to fetch');
+    }),
+    /认证请求失败，请稍后重试/
+  );
 });

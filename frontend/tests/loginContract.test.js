@@ -30,4 +30,6 @@ test('LoginPage disables duplicate submits, displays errors, and emits the authe
   assert.match(source, /v-if="errorMessage"/);
   assert.match(source, /emit\('authenticated', user\)/);
   assert.match(source, /await login\(\{ username: username\.value, password: password\.value \}\)/);
+  assert.match(source, /authenticationErrorMessage\(error, '登录失败，请稍后重试'\)/);
+  assert.doesNotMatch(source, /error\?\.message \|\|/);
 });
