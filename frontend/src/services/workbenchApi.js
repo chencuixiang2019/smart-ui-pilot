@@ -1,3 +1,5 @@
+import { apiFetch } from './apiClient.js';
+
 export const fallbackWorkbenchSummary = {
   navItems: [
     { key: 'dashboard', label: '工作台', icon: '⌂', count: 8, available: true },
@@ -63,7 +65,7 @@ export function normalizeWorkbenchSummary(data, fromFallback = false) {
   };
 }
 
-export async function fetchWorkbenchSummary(fetcher = globalThis.fetch) {
+export async function fetchWorkbenchSummary(fetcher = apiFetch) {
   try {
     if (typeof fetcher !== 'function') {
       throw new Error('fetch is unavailable');
@@ -74,13 +76,16 @@ export async function fetchWorkbenchSummary(fetcher = globalThis.fetch) {
     });
 
     if (!response.ok) {
-      throw new Error(`workbench api failed: ${response.status}`);
+      const error = new Error(`workbench api failed: ${response.status}`);
+      error.status = response.status;
+      throw error;
     }
 
     const payload = await response.json();
     const data = payload?.success ? payload.data : payload;
     return normalizeWorkbenchSummary(data, false);
   } catch (error) {
+    if (error?.status === 401 || error?.status === 403) throw error;
     return normalizeWorkbenchSummary(fallbackWorkbenchSummary, true);
   }
 }

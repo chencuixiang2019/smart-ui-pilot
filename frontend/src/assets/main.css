@@ -1054,3 +1054,53 @@ tr.selected td {
     display: none;
   }
 }
+.login-page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background: #f4f7f8;
+}
+
+.login-form {
+  display: grid;
+  width: min(100%, 360px);
+  gap: 8px;
+  padding: 28px;
+  border: 1px solid #cfd8dc;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2d3d;
+}
+
+.login-form h1 {
+  margin: 0 0 12px;
+  font-size: 24px;
+}
+
+.login-form input,
+.login-form button {
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #9eabb3;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.login-form button {
+  margin-top: 12px;
+  border-color: #176b87;
+  background: #176b87;
+  color: #ffffff;
+}
+
+.login-form button:disabled,
+.login-form input:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.login-error {
+  margin: 4px 0 0;
+  color: #b42318;
+}

@@ -1,3 +1,5 @@
+import { apiFetch } from './apiClient.js';
+
 export const fallbackRecordingCenter = {
   metrics: [
     { label: '总录制数', value: '2', detail: '我的与团队资产', tone: 'blue' },
@@ -79,7 +81,9 @@ function normalizeRecordingCenter(data, fromFallback = false) {
 
 async function unwrap(response) {
   if (!response.ok) {
-    throw new Error(`recording api failed: ${response.status}`);
+    const error = new Error(`recording api failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   const payload = await response.json();
   return payload?.success ? payload.data : payload;
@@ -96,7 +100,7 @@ async function postJson(fetcher, url, body) {
   }));
 }
 
-export async function fetchRecordingCenter(fetcher = globalThis.fetch) {
+export async function fetchRecordingCenter(fetcher = apiFetch) {
   try {
     if (typeof fetcher !== 'function') {
       throw new Error('fetch is unavailable');
@@ -106,11 +110,12 @@ export async function fetchRecordingCenter(fetcher = globalThis.fetch) {
     }));
     return normalizeRecordingCenter(data, false);
   } catch (error) {
+    if (error?.status === 401 || error?.status === 403) throw error;
     return normalizeRecordingCenter(fallbackRecordingCenter, true);
   }
 }
 
-export async function createAndStartManualRecording(input, fetcher = globalThis.fetch) {
+export async function createAndStartManualRecording(input, fetcher = apiFetch) {
   const createPayload = {
     recordingMode: 'manual',
     appId: input.appId,
@@ -128,14 +133,14 @@ export async function createAndStartManualRecording(input, fetcher = globalThis.
   return postJson(fetcher, `/api/recordings/${created.id}/start`);
 }
 
-export async function startRecording(id, fetcher = globalThis.fetch) {
+export async function startRecording(id, fetcher = apiFetch) {
   return postJson(fetcher, `/api/recordings/${id}/start`);
 }
 
-export async function stopRecording(id, fetcher = globalThis.fetch) {
+export async function stopRecording(id, fetcher = apiFetch) {
   return postJson(fetcher, `/api/recordings/${id}/stop`);
 }
 
-export async function convertRecordingToDsl(id, fetcher = globalThis.fetch) {
+export async function convertRecordingToDsl(id, fetcher = apiFetch) {
   return postJson(fetcher, `/api/recordings/${id}/convert-dsl`);
 }
