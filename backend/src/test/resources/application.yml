@@ -1,0 +1,6 @@
+aitestpilot:
+  security:
+    enabled: false
+  user-management:
+    persistence:
+      enabled: false

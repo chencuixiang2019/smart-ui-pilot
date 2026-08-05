@@ -1,9 +1,19 @@
 server:
   port: 8080
+  servlet:
+    session:
+      timeout: 8h
+      cookie:
+        http-only: true
+        same-site: lax
 
 spring:
   application:
     name: ai-testpilot-workbench
+
+aitestpilot:
+  security:
+    enabled: true
 
 logging:
   level:
