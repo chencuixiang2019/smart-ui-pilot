@@ -14,7 +14,6 @@ import org.springframework.security.web.authentication.session.ChangeSessionIdAu
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.context.SecurityContextPersistenceFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -35,12 +34,98 @@ public class SecurityConfiguration {
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
-                .authorizeHttpRequests(authorization -> authorization
-                    .requestMatchers(new AntPathRequestMatcher("/api/auth/csrf"),
-                            new AntPathRequestMatcher("/api/auth/login"),
-                            new AntPathRequestMatcher("/api/auth/logout")).permitAll()
-                    .requestMatchers(new AntPathRequestMatcher("/api/auth/me")).authenticated()
-                    .anyRequest().authenticated())
+                .authorizeRequests(authorization -> authorization
+                    .antMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/logout").permitAll()
+                    .antMatchers("/api/auth/me", "/artifacts/**").authenticated()
+
+                    .antMatchers(HttpMethod.GET, "/api/settings/ai-provider")
+                    .hasAnyAuthority("menu.recording.view", "menu.settings.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/settings/ai-provider")
+                    .hasAnyAuthority("menu.recording.view", "menu.settings.view")
+                    .antMatchers(HttpMethod.PUT, "/api/settings/ai-provider")
+                    .hasAuthority("action.settings.manage")
+                    .antMatchers(HttpMethod.POST, "/api/scenarios/*/run")
+                    .hasAuthority("action.execution.run")
+                    .antMatchers(HttpMethod.POST, "/api/reports/export")
+                    .hasAuthority("action.report.export")
+
+                    .antMatchers(HttpMethod.POST, "/api/recordings/**", "/api/ai-recordings/**",
+                            "/api/dsl-scripts/**").hasAuthority("action.recording.manage")
+                    .antMatchers(HttpMethod.PUT, "/api/recordings/**", "/api/ai-recordings/**",
+                            "/api/dsl-scripts/**").hasAuthority("action.recording.manage")
+                    .antMatchers(HttpMethod.DELETE, "/api/recordings/**", "/api/ai-recordings/**",
+                            "/api/dsl-scripts/**").hasAuthority("action.recording.manage")
+                    .antMatchers(HttpMethod.POST, "/api/scenarios/**", "/api/assertions/**")
+                    .hasAuthority("action.scenario.manage")
+                    .antMatchers(HttpMethod.PUT, "/api/scenarios/**", "/api/assertions/**")
+                    .hasAuthority("action.scenario.manage")
+                    .antMatchers(HttpMethod.DELETE, "/api/scenarios/**", "/api/assertions/**")
+                    .hasAuthority("action.scenario.manage")
+                    .antMatchers(HttpMethod.POST, "/api/data-management/**", "/api/test-applications/**",
+                            "/api/execution-environments/**", "/api/test-accounts/**", "/api/environments/**",
+                            "/api/datasets/**", "/api/mock-rules/**", "/api/auth-states/**",
+                            "/api/script-variables/**").hasAuthority("action.data.manage")
+                    .antMatchers(HttpMethod.PUT, "/api/data-management/**", "/api/test-applications/**",
+                            "/api/execution-environments/**", "/api/test-accounts/**", "/api/environments/**",
+                            "/api/datasets/**", "/api/mock-rules/**", "/api/auth-states/**",
+                            "/api/script-variables/**").hasAuthority("action.data.manage")
+                    .antMatchers(HttpMethod.DELETE, "/api/data-management/**", "/api/test-applications/**",
+                            "/api/execution-environments/**", "/api/test-accounts/**", "/api/environments/**",
+                            "/api/datasets/**", "/api/mock-rules/**", "/api/auth-states/**",
+                            "/api/script-variables/**").hasAuthority("action.data.manage")
+                    .antMatchers(HttpMethod.POST, "/api/execution-tasks/**", "/api/healing-records/**",
+                            "/api/healing/**").hasAuthority("action.execution.run")
+                    .antMatchers(HttpMethod.PUT, "/api/execution-tasks/**", "/api/healing-records/**",
+                            "/api/healing/**").hasAuthority("action.execution.run")
+                    .antMatchers(HttpMethod.DELETE, "/api/execution-tasks/**", "/api/healing-records/**",
+                            "/api/healing/**").hasAuthority("action.execution.run")
+                    .antMatchers(HttpMethod.POST, "/api/platform-users/**", "/api/platform-roles/**",
+                            "/api/platform-permissions/**", "/api/user-management/**")
+                    .hasAuthority("action.users.manage")
+                    .antMatchers(HttpMethod.PUT, "/api/platform-users/**", "/api/platform-roles/**",
+                            "/api/platform-permissions/**", "/api/user-management/**")
+                    .hasAuthority("action.users.manage")
+                    .antMatchers(HttpMethod.DELETE, "/api/platform-users/**", "/api/platform-roles/**",
+                            "/api/platform-permissions/**", "/api/user-management/**")
+                    .hasAuthority("action.users.manage")
+                    .antMatchers(HttpMethod.POST, "/api/settings/**").hasAuthority("action.settings.manage")
+                    .antMatchers(HttpMethod.PUT, "/api/settings/**").hasAuthority("action.settings.manage")
+                    .antMatchers(HttpMethod.DELETE, "/api/settings/**").hasAuthority("action.settings.manage")
+
+                    .antMatchers(HttpMethod.GET, "/api/workbench/**").hasAuthority("menu.dashboard.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/workbench/**").hasAuthority("menu.dashboard.view")
+                    .antMatchers(HttpMethod.GET, "/api/recordings/**", "/api/ai-recordings/**",
+                            "/api/dsl-scripts/**").hasAuthority("menu.recording.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/recordings/**", "/api/ai-recordings/**",
+                            "/api/dsl-scripts/**").hasAuthority("menu.recording.view")
+                    .antMatchers(HttpMethod.GET, "/api/scenarios/**", "/api/assertions/**")
+                    .hasAuthority("menu.scenario.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/scenarios/**", "/api/assertions/**")
+                    .hasAuthority("menu.scenario.view")
+                    .antMatchers(HttpMethod.GET, "/api/data-management/**", "/api/test-applications/**",
+                            "/api/execution-environments/**", "/api/test-accounts/**", "/api/environments/**",
+                            "/api/datasets/**", "/api/mock-rules/**", "/api/auth-states/**",
+                            "/api/script-variables/**").hasAuthority("menu.data.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/data-management/**", "/api/test-applications/**",
+                            "/api/execution-environments/**", "/api/test-accounts/**", "/api/environments/**",
+                            "/api/datasets/**", "/api/mock-rules/**", "/api/auth-states/**",
+                            "/api/script-variables/**").hasAuthority("menu.data.view")
+                    .antMatchers(HttpMethod.GET, "/api/execution-tasks/**", "/api/healing-records/**",
+                            "/api/healing/**").hasAuthority("menu.execution.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/execution-tasks/**", "/api/healing-records/**",
+                            "/api/healing/**").hasAuthority("menu.execution.view")
+                    .antMatchers(HttpMethod.GET, "/api/reports/**").hasAuthority("menu.report.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/reports/**").hasAuthority("menu.report.view")
+                    .antMatchers(HttpMethod.GET, "/api/user-management/**", "/api/platform-users/**",
+                            "/api/platform-roles/**", "/api/platform-permissions/**")
+                    .hasAuthority("menu.users.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/user-management/**", "/api/platform-users/**",
+                            "/api/platform-roles/**", "/api/platform-permissions/**")
+                    .hasAuthority("menu.users.view")
+                    .antMatchers(HttpMethod.GET, "/api/settings/**").hasAuthority("menu.settings.view")
+                    .antMatchers(HttpMethod.HEAD, "/api/settings/**").hasAuthority("menu.settings.view")
+                    .antMatchers("/api/**").authenticated()
+                    .anyRequest().permitAll())
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable);

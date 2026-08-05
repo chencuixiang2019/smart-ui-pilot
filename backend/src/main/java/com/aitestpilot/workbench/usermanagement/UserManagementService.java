@@ -1,5 +1,7 @@
 package com.aitestpilot.workbench.usermanagement;
 
+import com.aitestpilot.workbench.security.CurrentUserProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -22,11 +24,18 @@ public class UserManagementService {
     private static final String SYSTEM_ADMIN_ROLE = "role_system_admin";
 
     private final UserManagementStore store;
+    private final CurrentUserProvider currentUserProvider;
     private final List<PermissionDefinition> permissions;
     private UserManagementStore.State state;
 
     public UserManagementService(UserManagementStore store) {
+        this(store, new CurrentUserProvider());
+    }
+
+    @Autowired
+    public UserManagementService(UserManagementStore store, CurrentUserProvider currentUserProvider) {
         this.store = store;
+        this.currentUserProvider = currentUserProvider;
         this.permissions = permissionDefinitions();
         this.state = store.load();
         if (state.getUsers().isEmpty() && state.getRoles().isEmpty()) {
@@ -424,7 +433,7 @@ public class UserManagementService {
 
     private void audit(String action, String targetType, String targetId, String targetName, String detail) {
         UserAuditLog log = new UserAuditLog();
-        log.setId("audit_" + shortId()); log.setOperator("本地管理员"); log.setAction(action);
+        log.setId("audit_" + shortId()); log.setOperator(currentUserProvider.currentNameOrSystem()); log.setAction(action);
         log.setTargetType(targetType); log.setTargetId(targetId); log.setTargetName(targetName);
         log.setDetail(detail); log.setCreatedAt(now());
         state.getAuditLogs().add(0, log);
