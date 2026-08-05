@@ -73,3 +73,37 @@ npm run build
 Result: Vite production build completed successfully, transforming 40 modules.
 
 The reviewer minor note remains recorded: `LoginPage` coverage follows the repository's existing source-contract pattern. No new component test framework or broad refactor was introduced for this focused fix.
+
+## Re-review Fix: 2026-08-05
+
+### RED
+
+Focused command:
+
+```text
+node --test tests/apiClient.test.js tests/authApi.test.js tests/loginContract.test.js
+```
+
+Result before implementation: 16 tests total, 15 passed and 1 failed as expected. The new behavioral test showed that a `SyntaxError` containing Chinese HTML was returned verbatim instead of the controlled `认证服务返回异常，请稍后重试` message.
+
+### GREEN
+
+Focused result after adding explicit authentication-error provenance: 16 tests passed, 0 failed. The parsed Chinese backend business-message test remained green.
+
+Complete frontend result:
+
+```text
+npm test
+```
+
+Result: 141 tests passed, 0 failed.
+
+Build result:
+
+```text
+npm run build
+```
+
+Result: Vite production build completed successfully, transforming 40 modules.
+
+Self-review confirmed that arbitrary parser, network, protocol, and transport exceptions cannot gain trusted-message provenance. Only controlled module errors and Chinese messages read from a successfully parsed backend JSON `message` field can retain their text. `App.vue`, the progress ledger, unrelated work, and `.aitestpilot` data were not modified by this fix.

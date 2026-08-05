@@ -3,22 +3,53 @@ import { apiFetch, fetchCsrfToken } from './apiClient.js';
 const DEFAULT_AUTHENTICATION_ERROR = '认证请求失败，请稍后重试';
 const PROTOCOL_AUTHENTICATION_ERROR = '认证服务返回异常，请稍后重试';
 const CHINESE_TEXT = /[\u3400-\u9fff]/;
+const AUTHENTICATION_ERROR_PROVENANCE = Symbol('authenticationErrorProvenance');
+const BACKEND_MESSAGE = 'backend-message';
+const CONTROLLED_MESSAGE = 'controlled-message';
 
-export function authenticationErrorMessage(error, fallback = DEFAULT_AUTHENTICATION_ERROR) {
-  const message = typeof error === 'string' ? error : error?.message;
+function chineseMessage(message) {
   return typeof message === 'string' && CHINESE_TEXT.test(message)
     ? message.trim()
-    : fallback;
+    : null;
+}
+
+function createAuthenticationError(message, status, provenance) {
+  const error = new Error(message);
+  error.status = status;
+  error[AUTHENTICATION_ERROR_PROVENANCE] = provenance;
+  return error;
+}
+
+function isAuthenticationError(error) {
+  const provenance = error?.[AUTHENTICATION_ERROR_PROVENANCE];
+  return provenance === BACKEND_MESSAGE || provenance === CONTROLLED_MESSAGE;
+}
+
+export function authenticationErrorMessage(error, fallback = DEFAULT_AUTHENTICATION_ERROR) {
+  if (isAuthenticationError(error)) {
+    return error.message;
+  }
+  return chineseMessage(fallback) ?? DEFAULT_AUTHENTICATION_ERROR;
 }
 
 function authenticationError(error, fallback = DEFAULT_AUTHENTICATION_ERROR, status = error?.status) {
-  const message = authenticationErrorMessage(error, fallback);
-  if (error instanceof Error && error.message === message) {
+  if (isAuthenticationError(error)) {
     return error;
   }
-  const normalizedError = new Error(message);
-  normalizedError.status = status;
-  return normalizedError;
+  return createAuthenticationError(
+    chineseMessage(fallback) ?? DEFAULT_AUTHENTICATION_ERROR,
+    status,
+    CONTROLLED_MESSAGE
+  );
+}
+
+function backendAuthenticationError(message, fallback, status) {
+  const trustedMessage = chineseMessage(message);
+  return createAuthenticationError(
+    trustedMessage ?? fallback,
+    status,
+    trustedMessage ? BACKEND_MESSAGE : CONTROLLED_MESSAGE
+  );
 }
 
 async function unwrap(response) {
@@ -34,11 +65,11 @@ async function unwrap(response) {
   }
 
   if (!response.ok) {
-    throw authenticationError(payload?.message, DEFAULT_AUTHENTICATION_ERROR, response.status);
+    throw backendAuthenticationError(payload.message, DEFAULT_AUTHENTICATION_ERROR, response.status);
   }
 
   if (payload.success === false) {
-    throw authenticationError(payload.message, DEFAULT_AUTHENTICATION_ERROR, response.status);
+    throw backendAuthenticationError(payload.message, DEFAULT_AUTHENTICATION_ERROR, response.status);
   }
 
   return payload?.success ? payload.data : payload;

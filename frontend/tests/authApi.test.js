@@ -121,6 +121,26 @@ test('login rejects malformed authentication JSON with a Chinese protocol error'
   );
 });
 
+test('login does not trust Chinese text from a JSON parser failure', async () => {
+  const { login } = await loadAuthApi();
+  await resetCsrfToken();
+  const rawParserMessage = 'SyntaxError: Unexpected token < in <html>中文登录失败</html>';
+  const fetcher = loginFetcher({
+    ok: true,
+    status: 200,
+    json: async () => { throw new SyntaxError(rawParserMessage); }
+  });
+
+  await assert.rejects(
+    login({ username: 'qa-user', password: 'test-password' }, fetcher),
+    (error) => {
+      assert.equal(error.message, '认证服务返回异常，请稍后重试');
+      assert.doesNotMatch(error.message, /SyntaxError|<html>|中文登录失败/);
+      return true;
+    }
+  );
+});
+
 test('login normalizes an HTTP failure without a Chinese message', async () => {
   const { login } = await loadAuthApi();
   await resetCsrfToken();
