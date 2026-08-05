@@ -61,7 +61,11 @@ public class DataManagementController {
     @PutMapping(value = "/api/test-applications/{id}", produces = "application/json;charset=UTF-8")
     public ApiResponse<TestApplication> updateApplication(@PathVariable String id,
                                                           @RequestBody TestApplicationRequest request) {
-        requireApplication(id);
+        TestApplication existing = requireApplication(id);
+        if (existing != null && request != null && request.getValue() != null
+                && !existing.getValue().equals(request.getValue().trim())) {
+            applicationScopeGuard.requireAllApplications();
+        }
         return ApiResponse.ok(dataManagementService.updateApplication(id, request));
     }
 
@@ -157,12 +161,13 @@ public class DataManagementController {
         return applicationScopeGuard.filter(applications, TestApplication::getValue);
     }
 
-    private void requireApplication(String id) {
+    private TestApplication requireApplication(String id) {
         for (TestApplication application : dataManagementService.applications()) {
             if (id.equals(application.getId())) {
                 applicationScopeGuard.requireAccess(application.getValue());
-                return;
+                return application;
             }
         }
+        return null;
     }
 }

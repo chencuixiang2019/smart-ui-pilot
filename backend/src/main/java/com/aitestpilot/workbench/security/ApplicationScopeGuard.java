@@ -26,6 +26,10 @@ public class ApplicationScopeGuard {
                 || appId != null && user.getApplicationIds().contains(appId.trim());
     }
 
+    public boolean isSecurityEnabled() {
+        return securityEnabled;
+    }
+
     public void requireAccess(String appId) {
         if (!canAccess(appId)) throw new ApplicationAccessDeniedException();
     }

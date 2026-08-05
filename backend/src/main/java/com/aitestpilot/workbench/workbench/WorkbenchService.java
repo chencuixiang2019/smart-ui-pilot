@@ -1,11 +1,37 @@
 package com.aitestpilot.workbench.workbench;
 
+import com.aitestpilot.workbench.execution.ExecutionService;
+import com.aitestpilot.workbench.execution.ExecutionTask;
+import com.aitestpilot.workbench.recording.RecordingService;
+import com.aitestpilot.workbench.recording.RecordingSession;
+import com.aitestpilot.workbench.scenario.ScenarioDefinition;
+import com.aitestpilot.workbench.scenario.ScenarioService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 @Service
 public class WorkbenchService {
+
+    private RecordingService recordingService;
+    private ScenarioService scenarioService;
+    private ExecutionService executionService;
+
+    public WorkbenchService() {
+    }
+
+    @Autowired
+    public WorkbenchService(RecordingService recordingService, ScenarioService scenarioService,
+                            ExecutionService executionService) {
+        this.recordingService = recordingService;
+        this.scenarioService = scenarioService;
+        this.executionService = executionService;
+    }
 
     public WorkbenchSummary getSummary() {
         return new WorkbenchSummary(
@@ -15,6 +41,124 @@ public class WorkbenchService {
                 executionQueue(),
                 qualityRisk()
         );
+    }
+
+    public WorkbenchSummary getSummary(List<String> applicationIds) {
+        Set<String> allowed = new HashSet<String>(applicationIds);
+        List<RecordingSession> recordings = new ArrayList<RecordingSession>();
+        for (RecordingSession recording : recordingService.getCenterSummary().getRecordings()) {
+            if (allowed.contains(recording.getAppId())) recordings.add(recording);
+        }
+        List<ScenarioDefinition> scenarios = new ArrayList<ScenarioDefinition>();
+        for (ScenarioDefinition scenario : scenarioService.summary().getScenarios()) {
+            if (allowed.contains(scenario.getAppId())) scenarios.add(scenario);
+        }
+        List<ExecutionTask> executions = new ArrayList<ExecutionTask>();
+        for (ExecutionTask execution : executionService.tasks()) {
+            if (allowed.contains(execution.getAppId())) executions.add(execution);
+        }
+
+        List<WorkbenchSummary.NavItem> scopedNavItems = navItems();
+        updateNavCount(scopedNavItems, "recording", recordings.size());
+        updateNavCount(scopedNavItems, "scenario", scenarios.size());
+        updateNavCount(scopedNavItems, "execution", executions.size());
+        return new WorkbenchSummary(
+                scopedNavItems,
+                processFlow(),
+                scopedMetrics(recordings, scenarios, executions),
+                scopedExecutionQueue(executions),
+                scopedQualityRisk(executions)
+        );
+    }
+
+    private void updateNavCount(List<WorkbenchSummary.NavItem> items, String key, int count) {
+        for (WorkbenchSummary.NavItem item : items) {
+            if (key.equals(item.getKey())) item.setCount(count);
+        }
+    }
+
+    private List<WorkbenchSummary.Metric> scopedMetrics(List<RecordingSession> recordings,
+                                                         List<ScenarioDefinition> scenarios,
+                                                         List<ExecutionTask> executions) {
+        int aiRecordings = 0;
+        int validDsl = 0;
+        for (RecordingSession recording : recordings) {
+            if ("ai".equals(recording.getRecordingMode())) aiRecordings++;
+            if ("converted".equals(recording.getStatus()) || !isBlank(recording.getDslScriptId())) validDsl++;
+        }
+        int failed = 0;
+        int passed = 0;
+        for (ExecutionTask execution : executions) {
+            if (isFailed(execution)) failed++;
+            if (isPassed(execution)) passed++;
+        }
+        int completed = passed + failed;
+        double passRate = completed == 0 ? 0 : Math.round(passed * 10000.0 / completed) / 100.0;
+        List<WorkbenchSummary.Metric> base = metrics();
+        return Arrays.asList(
+                new WorkbenchSummary.Metric(base.get(0).getLabel(), String.valueOf(recordings.size()),
+                        "\u542b " + aiRecordings + " \u6761 AI \u5f55\u5236", base.get(0).getTone()),
+                new WorkbenchSummary.Metric(base.get(1).getLabel(), String.valueOf(validDsl),
+                        base.get(1).getDetail(), base.get(1).getTone()),
+                new WorkbenchSummary.Metric(base.get(2).getLabel(), String.valueOf(scenarios.size()),
+                        base.get(2).getDetail(), base.get(2).getTone()),
+                new WorkbenchSummary.Metric(base.get(3).getLabel(), String.valueOf(failed),
+                        "\u5f53\u524d\u5e94\u7528\u8303\u56f4", base.get(3).getTone()),
+                new WorkbenchSummary.Metric(base.get(4).getLabel(),
+                        String.format(java.util.Locale.ROOT, "%.2f%%", passRate),
+                        "\u5f53\u524d\u5e94\u7528\u8303\u56f4", base.get(4).getTone())
+        );
+    }
+
+    private List<WorkbenchSummary.ExecutionTask> scopedExecutionQueue(List<ExecutionTask> executions) {
+        List<WorkbenchSummary.ExecutionTask> result = new ArrayList<WorkbenchSummary.ExecutionTask>();
+        for (ExecutionTask execution : executions) {
+            result.add(new WorkbenchSummary.ExecutionTask(
+                    execution.getAppId(), execution.getName(), execution.getScenarioName(),
+                    execution.getEnvironmentName(), execution.getStatusLabel(), execution.getStatusTone(),
+                    execution.getStartTime(), "\u67e5\u770b", "execution"));
+        }
+        return result;
+    }
+
+    private WorkbenchSummary.QualityRisk scopedQualityRisk(List<ExecutionTask> executions) {
+        int passed = 0;
+        int failed = 0;
+        int pending = 0;
+        for (ExecutionTask execution : executions) {
+            if (isPassed(execution)) passed++;
+            else if (isFailed(execution)) failed++;
+            else pending++;
+        }
+        int completed = passed + failed;
+        double passRate = completed == 0 ? 0 : Math.round(passed * 10000.0 / completed) / 100.0;
+        WorkbenchSummary.QualityRisk base = qualityRisk();
+        return new WorkbenchSummary.QualityRisk(
+                Arrays.asList(
+                        new WorkbenchSummary.DistributionItem(base.getResultDistribution().get(0).getLabel(), passed,
+                                base.getResultDistribution().get(0).getColor()),
+                        new WorkbenchSummary.DistributionItem(base.getResultDistribution().get(1).getLabel(), failed,
+                                base.getResultDistribution().get(1).getColor()),
+                        new WorkbenchSummary.DistributionItem(base.getResultDistribution().get(2).getLabel(), pending,
+                                base.getResultDistribution().get(2).getColor())
+                ),
+                new ArrayList<WorkbenchSummary.FailureItem>(),
+                passRate,
+                0
+        );
+    }
+
+    private boolean isPassed(ExecutionTask execution) {
+        return "completed".equals(execution.getStatus()) || "passed".equals(execution.getStatus())
+                || "success".equals(execution.getStatus());
+    }
+
+    private boolean isFailed(ExecutionTask execution) {
+        return "failed".equals(execution.getStatus());
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     private java.util.List<WorkbenchSummary.NavItem> navItems() {

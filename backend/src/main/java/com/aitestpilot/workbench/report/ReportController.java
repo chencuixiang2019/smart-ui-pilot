@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 @RestController
@@ -35,8 +36,8 @@ public class ReportController {
                                                 @RequestParam(required = false) String envId,
                                                 @RequestParam(required = false) String scenarioId,
                                                 @RequestParam(required = false) String status) {
-        requireExplicitApplication(appId);
-        ReportOverview overview = reportService.overview(dateRange, appId, envId, scenarioId, status);
+        List<String> applicationIds = reportApplicationIds(appId);
+        ReportOverview overview = reportService.overview(dateRange, appId, envId, scenarioId, status, applicationIds);
         if (overview.filterOptions != null) {
             overview.filterOptions.appOptions = scopedApplicationOptions(overview.filterOptions.appOptions);
         }
@@ -49,8 +50,8 @@ public class ReportController {
                                                   @RequestParam(required = false) String envId,
                                                   @RequestParam(required = false) String scenarioId,
                                                   @RequestParam(required = false) String status) {
-        requireExplicitApplication(appId);
-        return ApiResponse.ok(reportService.trends(dateRange, appId, envId, scenarioId, status));
+        return ApiResponse.ok(reportService.trends(dateRange, appId, envId, scenarioId, status,
+                reportApplicationIds(appId)));
     }
 
     @GetMapping("/failures")
@@ -59,20 +60,24 @@ public class ReportController {
                                                       @RequestParam(required = false) String envId,
                                                       @RequestParam(required = false) String scenarioId,
                                                       @RequestParam(required = false) String status) {
-        requireExplicitApplication(appId);
-        return ApiResponse.ok(reportService.failures(dateRange, appId, envId, scenarioId, status));
+        return ApiResponse.ok(reportService.failures(dateRange, appId, envId, scenarioId, status,
+                reportApplicationIds(appId)));
     }
 
     @PostMapping("/export")
     public ApiResponse<ReportExportResult> export(@RequestBody(required = false) ReportExportRequest request) {
-        requireExplicitApplication(request == null ? null : request.appId);
+        reportApplicationIds(request == null ? null : request.appId);
         return ApiResponse.ok(reportService.export(request));
     }
 
-    private void requireExplicitApplication(String appId) {
+    private List<String> reportApplicationIds(String appId) {
+        if (!applicationScopeGuard.isSecurityEnabled()) return null;
         if (appId != null && !appId.trim().isEmpty() && !"all".equalsIgnoreCase(appId.trim())) {
             applicationScopeGuard.requireAccess(appId);
+            return Collections.singletonList(appId.trim());
         }
+        if (applicationScopeGuard.hasAllApplications()) return null;
+        return applicationScopeGuard.authorizedApplicationIds();
     }
 
     private List<ReportOption> scopedApplicationOptions(List<ReportOption> options) {

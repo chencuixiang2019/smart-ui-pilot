@@ -220,6 +220,7 @@ public class WorkbenchSummary {
     }
 
     public static class ExecutionTask {
+        private String appId;
         private String name;
         private String scenario;
         private String environment;
@@ -234,6 +235,12 @@ public class WorkbenchSummary {
 
         public ExecutionTask(String name, String scenario, String environment, String status, String statusTone,
                              String startTime, String actionLabel, String targetPage) {
+            this(null, name, scenario, environment, status, statusTone, startTime, actionLabel, targetPage);
+        }
+
+        public ExecutionTask(String appId, String name, String scenario, String environment, String status,
+                             String statusTone, String startTime, String actionLabel, String targetPage) {
+            this.appId = appId;
             this.name = name;
             this.scenario = scenario;
             this.environment = environment;
@@ -242,6 +249,14 @@ public class WorkbenchSummary {
             this.startTime = startTime;
             this.actionLabel = actionLabel;
             this.targetPage = targetPage;
+        }
+
+        public String getAppId() {
+            return appId;
+        }
+
+        public void setAppId(String appId) {
+            this.appId = appId;
         }
 
         public String getName() {

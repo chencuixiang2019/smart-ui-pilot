@@ -1,6 +1,7 @@
 package com.aitestpilot.workbench.workbench;
 
 import com.aitestpilot.workbench.common.ApiResponse;
+import com.aitestpilot.workbench.security.ApplicationScopeGuard;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -12,13 +13,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class WorkbenchController {
 
     private final WorkbenchService workbenchService;
+    private final ApplicationScopeGuard applicationScopeGuard;
 
-    public WorkbenchController(WorkbenchService workbenchService) {
+    public WorkbenchController(WorkbenchService workbenchService, ApplicationScopeGuard applicationScopeGuard) {
         this.workbenchService = workbenchService;
+        this.applicationScopeGuard = applicationScopeGuard;
     }
 
     @GetMapping(value = "/summary", produces = "application/json;charset=UTF-8")
     public ApiResponse<WorkbenchSummary> summary() {
-        return ApiResponse.ok(workbenchService.getSummary());
+        if (applicationScopeGuard.hasAllApplications()) {
+            return ApiResponse.ok(workbenchService.getSummary());
+        }
+        return ApiResponse.ok(workbenchService.getSummary(applicationScopeGuard.authorizedApplicationIds()));
     }
 }

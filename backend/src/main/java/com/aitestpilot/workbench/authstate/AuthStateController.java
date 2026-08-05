@@ -74,11 +74,7 @@ public class AuthStateController {
     }
 
     private void requireProfile(String id) {
-        for (AuthStateProfile profile : authStateService.list()) {
-            if (id.equals(profile.getId())) {
-                applicationScopeGuard.requireAccess(profile.getAppId());
-                return;
-            }
-        }
+        AuthStateProfile profile = authStateService.ownershipSnapshot(id);
+        applicationScopeGuard.requireAccess(profile.getAppId());
     }
 }
