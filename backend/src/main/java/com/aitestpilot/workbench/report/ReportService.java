@@ -201,7 +201,7 @@ public class ReportService {
     }
 
     private ReportMetric metricWithValue(ReportMetric source, String value) {
-        return new ReportMetric(source.label, value, source.detail, source.tone);
+        return new ReportMetric(source.label, value, "\u5f53\u524d\u5e94\u7528\u8303\u56f4", source.tone);
     }
 
     private List<ReportDistributionItem> scopedResultDistribution(List<ReportDistributionItem> base,

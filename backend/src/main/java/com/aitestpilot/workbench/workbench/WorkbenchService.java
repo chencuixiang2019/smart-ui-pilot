@@ -59,9 +59,14 @@ public class WorkbenchService {
         }
 
         List<WorkbenchSummary.NavItem> scopedNavItems = navItems();
+        for (WorkbenchSummary.NavItem item : scopedNavItems) {
+            item.setCount(0);
+        }
         updateNavCount(scopedNavItems, "recording", recordings.size());
+        updateNavCount(scopedNavItems, "dsl", countValidDsl(recordings));
         updateNavCount(scopedNavItems, "scenario", scenarios.size());
         updateNavCount(scopedNavItems, "execution", executions.size());
+        updateNavCount(scopedNavItems, "healing", countFailedExecutions(executions));
         return new WorkbenchSummary(
                 scopedNavItems,
                 processFlow(),
@@ -81,15 +86,13 @@ public class WorkbenchService {
                                                          List<ScenarioDefinition> scenarios,
                                                          List<ExecutionTask> executions) {
         int aiRecordings = 0;
-        int validDsl = 0;
         for (RecordingSession recording : recordings) {
             if ("ai".equals(recording.getRecordingMode())) aiRecordings++;
-            if ("converted".equals(recording.getStatus()) || !isBlank(recording.getDslScriptId())) validDsl++;
         }
-        int failed = 0;
+        int validDsl = countValidDsl(recordings);
+        int failed = countFailedExecutions(executions);
         int passed = 0;
         for (ExecutionTask execution : executions) {
-            if (isFailed(execution)) failed++;
             if (isPassed(execution)) passed++;
         }
         int completed = passed + failed;
@@ -99,15 +102,31 @@ public class WorkbenchService {
                 new WorkbenchSummary.Metric(base.get(0).getLabel(), String.valueOf(recordings.size()),
                         "\u542b " + aiRecordings + " \u6761 AI \u5f55\u5236", base.get(0).getTone()),
                 new WorkbenchSummary.Metric(base.get(1).getLabel(), String.valueOf(validDsl),
-                        base.get(1).getDetail(), base.get(1).getTone()),
+                        "\u5f53\u524d\u5e94\u7528\u8303\u56f4", base.get(1).getTone()),
                 new WorkbenchSummary.Metric(base.get(2).getLabel(), String.valueOf(scenarios.size()),
-                        base.get(2).getDetail(), base.get(2).getTone()),
+                        "\u5f53\u524d\u5e94\u7528\u8303\u56f4", base.get(2).getTone()),
                 new WorkbenchSummary.Metric(base.get(3).getLabel(), String.valueOf(failed),
                         "\u5f53\u524d\u5e94\u7528\u8303\u56f4", base.get(3).getTone()),
                 new WorkbenchSummary.Metric(base.get(4).getLabel(),
                         String.format(java.util.Locale.ROOT, "%.2f%%", passRate),
                         "\u5f53\u524d\u5e94\u7528\u8303\u56f4", base.get(4).getTone())
         );
+    }
+
+    private int countValidDsl(List<RecordingSession> recordings) {
+        int count = 0;
+        for (RecordingSession recording : recordings) {
+            if ("converted".equals(recording.getStatus()) || !isBlank(recording.getDslScriptId())) count++;
+        }
+        return count;
+    }
+
+    private int countFailedExecutions(List<ExecutionTask> executions) {
+        int count = 0;
+        for (ExecutionTask execution : executions) {
+            if (isFailed(execution)) count++;
+        }
+        return count;
     }
 
     private List<WorkbenchSummary.ExecutionTask> scopedExecutionQueue(List<ExecutionTask> executions) {

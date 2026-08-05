@@ -71,6 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE, printOnlyOnFailure = false)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ApplicationScopeIntegrationTest {
+    private static final String CURRENT_APPLICATION_SCOPE = "\u5f53\u524d\u5e94\u7528\u8303\u56f4";
     private static final String ACCESS_DENIED_MESSAGE = "无权访问该应用数据";
     private static final String TEST_USERNAME = "scopeuser";
     private static final String TEST_PASSWORD = "Scope123!";
@@ -318,6 +319,19 @@ class ApplicationScopeIntegrationTest {
     }
 
     @Test
+    void doesNotLeakGlobalReportMetricDetails() throws Exception {
+        MockHttpSession session = login();
+
+        mockMvc.perform(get("/api/reports/overview").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.metrics[0].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[1].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[2].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[3].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[4].detail").value(CURRENT_APPLICATION_SCOPE));
+    }
+
+    @Test
     void validatesReportScopeBeforeAllocatingAnExportId() throws Exception {
         MockHttpSession session = login();
         String firstId = objectMapper.readTree(mockMvc.perform(post("/api/reports/export").session(session).with(csrf())
@@ -353,6 +367,7 @@ class ApplicationScopeIntegrationTest {
     void returnsOnlyScopedWorkbenchValuesAndOwnedQueueEntries() throws Exception {
         MockHttpSession session = login();
         int recordingCount = countAuthorizedRecordings();
+        int validDslCount = countAuthorizedValidDsl();
         int scenarioCount = countAuthorizedScenarios();
         List<ExecutionTask> authorizedExecutions = authorizedExecutions();
         int failedExecutions = 0;
@@ -363,6 +378,7 @@ class ApplicationScopeIntegrationTest {
         mockMvc.perform(get("/api/workbench/summary").session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.metrics[0].value").value(String.valueOf(recordingCount)))
+                .andExpect(jsonPath("$.data.metrics[1].value").value(String.valueOf(validDslCount)))
                 .andExpect(jsonPath("$.data.metrics[2].value").value(String.valueOf(scenarioCount)))
                 .andExpect(jsonPath("$.data.metrics[3].value").value(String.valueOf(failedExecutions)))
                 .andExpect(jsonPath("$.data.executionQueue", hasSize(authorizedExecutions.size())))
@@ -370,6 +386,40 @@ class ApplicationScopeIntegrationTest {
                 .andExpect(jsonPath("$.data.executionQueue[*].appId", not(hasItem("app_shop"))))
                 .andExpect(jsonPath("$.data.qualityRisk.failureTop5", hasSize(0)))
                 .andExpect(jsonPath("$.data.qualityRisk.pendingReview").value(0));
+    }
+
+    @Test
+    void doesNotLeakGlobalWorkbenchMetricDetails() throws Exception {
+        MockHttpSession session = login();
+        int aiRecordingCount = countAuthorizedAiRecordings();
+
+        mockMvc.perform(get("/api/workbench/summary").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.metrics[0].detail").value(
+                        "\u542b " + aiRecordingCount + " \u6761 AI \u5f55\u5236"))
+                .andExpect(jsonPath("$.data.metrics[1].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[2].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[3].detail").value(CURRENT_APPLICATION_SCOPE))
+                .andExpect(jsonPath("$.data.metrics[4].detail").value(CURRENT_APPLICATION_SCOPE));
+    }
+
+    @Test
+    void returnsOnlyScopedNavigationCounts() throws Exception {
+        MockHttpSession session = login();
+        int recordingCount = countAuthorizedRecordings();
+        int validDslCount = countAuthorizedValidDsl();
+        int scenarioCount = countAuthorizedScenarios();
+        List<ExecutionTask> authorizedExecutions = authorizedExecutions();
+        int failedExecutions = 0;
+        for (ExecutionTask task : authorizedExecutions) {
+            if ("failed".equals(task.getStatus())) failedExecutions++;
+        }
+
+        MvcResult result = mockMvc.perform(get("/api/workbench/summary").session(session))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertScopedNavigationCounts(result, recordingCount, validDslCount, scenarioCount,
+                authorizedExecutions.size(), failedExecutions);
     }
 
     @Test
@@ -491,6 +541,44 @@ class ApplicationScopeIntegrationTest {
             if (isAuthorized(recording.getAppId())) count++;
         }
         return count;
+    }
+
+    private int countAuthorizedAiRecordings() {
+        int count = 0;
+        for (RecordingSession recording : recordingService.getCenterSummary().getRecordings()) {
+            if (isAuthorized(recording.getAppId()) && "ai".equals(recording.getRecordingMode())) count++;
+        }
+        return count;
+    }
+
+    private int countAuthorizedValidDsl() {
+        int count = 0;
+        for (RecordingSession recording : recordingService.getCenterSummary().getRecordings()) {
+            if (!isAuthorized(recording.getAppId())) continue;
+            if ("converted".equals(recording.getStatus()) || !isBlank(recording.getDslScriptId())) count++;
+        }
+        return count;
+    }
+
+    private void assertScopedNavigationCounts(MvcResult result, int recordingCount, int validDslCount,
+                                              int scenarioCount, int executionCount, int failedExecutionCount)
+            throws Exception {
+        JsonNode navItems = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("navItems");
+        for (JsonNode item : navItems) {
+            String key = item.path("key").asText();
+            int expected = 0;
+            if ("recording".equals(key)) expected = recordingCount;
+            else if ("dsl".equals(key)) expected = validDslCount;
+            else if ("scenario".equals(key)) expected = scenarioCount;
+            else if ("execution".equals(key)) expected = executionCount;
+            else if ("healing".equals(key)) expected = failedExecutionCount;
+            assertEquals(expected, item.path("count").asInt(), "Scoped navigation count leaked for " + key);
+        }
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     private int countAuthorizedScenarios() {
