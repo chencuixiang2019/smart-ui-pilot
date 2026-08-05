@@ -25,6 +25,9 @@ public class JsonAccessDeniedHandler implements AccessDeniedHandler {
             AccessDeniedException accessDeniedException) throws IOException, ServletException {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");
-        objectMapper.writeValue(response.getOutputStream(), new ApiResponse<Void>(false, "无权限执行此操作", null));
+        String message = accessDeniedException instanceof ApplicationAccessDeniedException
+                ? accessDeniedException.getMessage()
+                : "无权限执行此操作";
+        objectMapper.writeValue(response.getOutputStream(), new ApiResponse<Void>(false, message, null));
     }
 }

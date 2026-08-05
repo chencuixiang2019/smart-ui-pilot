@@ -39,8 +39,11 @@ public class AuthenticatedUser implements Serializable {
     }
 
     public static AuthenticatedUser from(UserManagementStore.StoredUser user, UserRole role) {
+        boolean allApplications = "all".equals(role.getDataScope()) && "all".equals(user.getScopeType());
         return new AuthenticatedUser(user.getId(), user.getName(), user.getUsername(), role.getId(), role.getName(),
-                role.getPermissionKeys(), user.getScopeType(), user.getApplicationIds(), user.isMustChangePassword());
+                role.getPermissionKeys(), allApplications ? "all" : "applications",
+                allApplications ? Collections.<String>emptyList() : user.getApplicationIds(),
+                user.isMustChangePassword());
     }
 
     public String getId() { return id; }

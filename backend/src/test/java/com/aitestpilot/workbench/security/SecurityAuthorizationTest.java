@@ -1,21 +1,35 @@
 package com.aitestpilot.workbench.security;
 
 import com.aitestpilot.workbench.AiTestPilotWorkbenchApplication;
+import com.aitestpilot.workbench.usermanagement.UserManagementStore;
+import com.aitestpilot.workbench.usermanagement.UserRole;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.test.context.support.WithSecurityContext;
+import org.springframework.security.test.context.support.WithSecurityContextFactory;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.util.Arrays;
+import java.util.Collections;
+
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -35,15 +49,26 @@ class SecurityAuthorizationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @MockBean
+    private AuthenticationService authenticationService;
+
+    @BeforeEach
+    void keepSyntheticPlatformPrincipalDuringRouteAuthorizationTests() {
+        when(authenticationService.refresh(anyString())).thenAnswer(invocation -> {
+            Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+            return principal instanceof AuthenticatedUser ? (AuthenticatedUser) principal : null;
+        });
+    }
+
     @Test
-    @WithMockUser(authorities = "menu.dashboard.view")
+    @WithMockPlatformUser(authorities = "menu.dashboard.view")
     void dashboardReaderCanReadWorkbench() throws Exception {
         mockMvc.perform(get("/api/workbench/summary"))
                 .andExpect(status().isOk());
     }
 
     @Test
-    @WithMockUser(authorities = "menu.recording.view")
+    @WithMockPlatformUser(authorities = "menu.recording.view")
     void recordingReaderCanListButCannotManageManualOrAiRecordings() throws Exception {
         mockMvc.perform(get("/api/recordings"))
                 .andExpect(status().isOk());
@@ -58,14 +83,14 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "action.recording.manage")
+    @WithMockPlatformUser(authorities = "action.recording.manage")
     void recordingWriteAuthorityAloneDoesNotGrantMenuRead() throws Exception {
         mockMvc.perform(get("/api/recordings"))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    @WithMockUser(authorities = "menu.scenario.view")
+    @WithMockPlatformUser(authorities = "menu.scenario.view")
     void scenarioReaderCanReadButCannotRun() throws Exception {
         mockMvc.perform(get("/api/scenarios"))
                 .andExpect(status().isOk());
@@ -76,7 +101,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "action.scenario.manage")
+    @WithMockPlatformUser(authorities = "action.scenario.manage")
     void scenarioManagementAuthorityDoesNotGrantRunAuthority() throws Exception {
         mockMvc.perform(post("/api/scenarios/scenario_demo/run").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -85,7 +110,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.data.view")
+    @WithMockPlatformUser(authorities = "menu.data.view")
     void dataReaderCanReadButCannotManageData() throws Exception {
         mockMvc.perform(get("/api/data-management"))
                 .andExpect(status().isOk());
@@ -96,7 +121,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.execution.view")
+    @WithMockPlatformUser(authorities = "menu.execution.view")
     void executionReaderCanReadButCannotRunTasks() throws Exception {
         mockMvc.perform(get("/api/execution-tasks"))
                 .andExpect(status().isOk());
@@ -107,7 +132,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.report.view")
+    @WithMockPlatformUser(authorities = "menu.report.view")
     void reportReaderCanReadButCannotExport() throws Exception {
         mockMvc.perform(get("/api/reports/overview"))
                 .andExpect(status().isOk());
@@ -118,7 +143,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.users.view")
+    @WithMockPlatformUser(authorities = "menu.users.view")
     void userReaderCanReadButCannotManageUsers() throws Exception {
         mockMvc.perform(get("/api/platform-users"))
                 .andExpect(status().isOk());
@@ -129,7 +154,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.recording.view")
+    @WithMockPlatformUser(authorities = "menu.recording.view")
     void recordingReaderCanReadMaskedAiProviderButCannotUpdateIt() throws Exception {
         mockMvc.perform(get("/api/settings/ai-provider"))
                 .andExpect(status().isOk());
@@ -140,7 +165,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.settings.view")
+    @WithMockPlatformUser(authorities = "menu.settings.view")
     void settingsReaderCanReadAiProviderButCannotUpdateIt() throws Exception {
         mockMvc.perform(get("/api/settings/ai-provider"))
                 .andExpect(status().isOk());
@@ -151,7 +176,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.recording.view")
+    @WithMockPlatformUser(authorities = "menu.recording.view")
     void dslApiUsesRecordingPermissions() throws Exception {
         mockMvc.perform(get("/api/dsl-scripts"))
                 .andExpect(status().isOk());
@@ -162,7 +187,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.scenario.view")
+    @WithMockPlatformUser(authorities = "menu.scenario.view")
     void assertionApiUsesScenarioPermissions() throws Exception {
         mockMvc.perform(get("/api/assertions"))
                 .andExpect(status().isOk());
@@ -173,7 +198,7 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    @WithMockUser(authorities = "menu.execution.view")
+    @WithMockPlatformUser(authorities = "menu.execution.view")
     void healingApiUsesExecutionPermissions() throws Exception {
         mockMvc.perform(get("/api/healing-records"))
                 .andExpect(status().isOk());
@@ -251,18 +276,15 @@ class SecurityAuthorizationTest {
 
     private void assertHeadRequiresMenuAuthority(String path, String menuAuthority, String nonMenuAuthority)
             throws Exception {
-        mockMvc.perform(head(path).with(user("head-reader")
-                        .authorities(new SimpleGrantedAuthority(nonMenuAuthority))))
+        mockMvc.perform(head(path).with(platformUser(nonMenuAuthority)))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(head(path).with(user("head-reader")
-                        .authorities(new SimpleGrantedAuthority(menuAuthority))))
+        mockMvc.perform(head(path).with(platformUser(menuAuthority)))
                 .andExpect(status().isOk());
     }
 
     private void assertSafeActionFailure(MockHttpServletRequestBuilder request, String authority, String body)
             throws Exception {
-        mockMvc.perform(request.with(user("action-only")
-                        .authorities(new SimpleGrantedAuthority(authority)))
+        mockMvc.perform(request.with(platformUser(authority))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -276,12 +298,51 @@ class SecurityAuthorizationTest {
     }
 
     private void assertDataMenuReaderCannotWrite(String path) throws Exception {
-        mockMvc.perform(post(path).with(user("data-reader")
-                        .authorities(new SimpleGrantedAuthority("menu.data.view")))
+        mockMvc.perform(post(path).with(platformUser("menu.data.view"))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("not-json"))
                 .andExpect(result -> assertTrue(result.getResponse().getStatus() == HttpStatus.FORBIDDEN.value(),
                         "Data write route must reject menu.data.view: " + path));
+    }
+
+    private org.springframework.test.web.servlet.request.RequestPostProcessor platformUser(String... authorities) {
+        AuthenticatedUser principal = principal(authorities);
+        return authentication(new UsernamePasswordAuthenticationToken(
+                principal, "n/a", principal.getAuthorities()));
+    }
+
+    private static AuthenticatedUser principal(String... authorities) {
+        UserManagementStore.StoredUser user = new UserManagementStore.StoredUser();
+        user.setId("user_security_test");
+        user.setName("Security Test");
+        user.setUsername("security_test");
+        user.setRoleId("role_security_test");
+        user.setScopeType("all");
+        user.setApplicationIds(Collections.<String>emptyList());
+
+        UserRole role = new UserRole();
+        role.setId("role_security_test");
+        role.setName("Security Test Role");
+        role.setDataScope("all");
+        role.setPermissionKeys(Arrays.asList(authorities));
+        return AuthenticatedUser.from(user, role);
+    }
+
+    @Retention(RetentionPolicy.RUNTIME)
+    @WithSecurityContext(factory = WithMockPlatformUserFactory.class)
+    private @interface WithMockPlatformUser {
+        String[] authorities();
+    }
+
+    public static class WithMockPlatformUserFactory implements WithSecurityContextFactory<WithMockPlatformUser> {
+        @Override
+        public SecurityContext createSecurityContext(WithMockPlatformUser annotation) {
+            AuthenticatedUser principal = principal(annotation.authorities());
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(new UsernamePasswordAuthenticationToken(
+                    principal, "n/a", principal.getAuthorities()));
+            return context;
+        }
     }
 }
