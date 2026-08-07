@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient.js';
+import { isApiSessionError } from './apiClient.js';
 
 export const fallbackReportCenter = {
   tabs: [
@@ -142,7 +143,7 @@ export async function fetchReportOverview(params = {}, fetcher = apiFetch) {
     }));
     return normalizeReportOverview(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeReportOverview(fallbackReportCenter, true);
   }
 }
@@ -157,7 +158,7 @@ export async function fetchReportTrends(params = {}, fetcher = apiFetch) {
     }));
     return normalizeReportTrends(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeReportTrends(fallbackReportTrends, true);
   }
 }
@@ -172,7 +173,7 @@ export async function fetchReportFailures(params = {}, fetcher = apiFetch) {
     }));
     return normalizeReportFailures(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeReportFailures(fallbackReportFailures, true);
   }
 }

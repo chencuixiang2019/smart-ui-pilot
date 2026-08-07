@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient.js';
+import { isApiSessionError } from './apiClient.js';
 
 import { defaultScenarioModules } from './scenarioModules.js';
 
@@ -176,7 +177,7 @@ export async function fetchScenarioDesigner(fetcher = apiFetch) {
     }));
     return normalizeScenarioDesigner(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeScenarioDesigner(fallbackScenarioDesigner, true);
   }
 }

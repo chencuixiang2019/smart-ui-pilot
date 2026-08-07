@@ -19,6 +19,10 @@ public class CapturePolicy {
         return new CapturePolicy("key_only", "key_only", false);
     }
 
+    public static CapturePolicy fullVideoOnly() {
+        return new CapturePolicy("none", "none", true);
+    }
+
     public String getScreenshots() {
         return screenshots;
     }

@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient.js';
+import { isApiSessionError } from './apiClient.js';
 
 export const fallbackAssertionCenter = {
   tabs: [
@@ -100,7 +101,7 @@ export async function fetchAssertionCenter(fetcher = apiFetch) {
     }));
     return normalizeAssertionCenter(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeAssertionCenter(fallbackAssertionCenter, true);
   }
 }

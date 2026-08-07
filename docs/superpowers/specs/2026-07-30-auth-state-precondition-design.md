@@ -2,7 +2,7 @@
 
 ## 目标
 
-为手动录制和执行验证提供可复用的 Playwright 登录态，避免每个脚本重复执行登录步骤。登录态既可以通过浏览器手动登录获取，也可以通过导入完整的 Playwright Python 登录脚本获取。任何未选择登录态的现有录制、AI 录制、导入录制和执行验证行为均保持不变。
+为手动录制和执行验证提供可复用的 Playwright 登录态，避免每个脚本重复执行登录步骤。登录态既可以通过浏览器手动登录获取，也可以通过导入完整的 Playwright Python 登录脚本获取。平台同时保存 Playwright Storage State 和目标站点 SessionStorage 快照，以兼容将用户信息保存在 SessionStorage 的系统。任何未选择登录态的现有录制、AI 录制、导入录制和执行验证行为均保持不变。
 
 ## 产品范围
 
@@ -56,6 +56,7 @@ context.storage_state(path=os.environ["AITP_STORAGE_STATE_PATH"])
 
 - 登录脚本执行器：在独立临时目录和独立 Python 进程中运行上传脚本，注入候选状态文件路径，限制运行时间和日志大小。
 - 登录态浏览器验证器：在新的无头 Chromium BrowserContext 中加载候选 Storage State，访问验证地址并输出结构化验证结果。
+- SessionStorage 快照器：浏览器登录期间周期性保存各页面 Origin 的 SessionStorage；录制和验证时在文档脚本执行前按 Origin 恢复。
 
 上传脚本保存在非静态资源目录，不提供直接下载 URL。Storage State 和脚本目录加入 `.gitignore`。登录态状态文件继续保存于项目 `.aitestpilot/auth-states`，候选文件与正式文件分离。
 
@@ -80,7 +81,7 @@ context.storage_state(path=os.environ["AITP_STORAGE_STATE_PATH"])
 ### 真实浏览器验证
 
 1. 创建全新的无头 Chromium BrowserContext，并加载候选 Storage State。
-2. 导航至登录后验证地址，等待页面达到 `domcontentloaded`。
+2. 在页面脚本执行前恢复候选 SessionStorage，再导航至登录后验证地址并等待 `domcontentloaded`。
 3. HTTP 主文档响应不得为 `4xx` 或 `5xx`。
 4. 最终 URL 不得回到或重定向至配置的登录地址。
 5. 如果配置登录成功元素，则该元素必须在超时时间内可见。
@@ -107,6 +108,7 @@ context.storage_state(path=os.environ["AITP_STORAGE_STATE_PATH"])
 - 接口不返回上传脚本源码、脚本存储路径、候选状态路径或正式状态路径。
 - 上传脚本只允许 `.py`，拒绝空文件、超限文件和不满足脚本契约的文件。
 - 正式状态替换采用原子移动；任何获取或验证失败不得破坏上一有效版本。
+- Storage State 和 SessionStorage 快照作为同一版本发布；任一文件替换失败时不得留下半发布版本。
 - 登录态不存在、禁用、环境不匹配或状态文件无效时，在启动录制或执行验证前返回明确错误。
 - 被测应用或执行环境停用后，关联登录态不可继续使用。
 - 删除被历史任务引用的登录态不修改历史任务；后续使用时提示登录态不存在。

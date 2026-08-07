@@ -1,17 +1,19 @@
 import { apiFetch } from './apiClient.js';
+import { isApiSessionError } from './apiClient.js';
 
 export const fallbackWorkbenchSummary = {
   navItems: [
     { key: 'dashboard', label: '工作台', icon: '⌂', count: 8, available: true },
     { key: 'recording', label: '录制中心', icon: '●', count: 89, available: false },
-    { key: 'dsl', label: 'DSL 设计器', icon: '{ }', count: 72, available: false },
+    { key: 'dsl', label: 'DSL 设计器', icon: '{ }', count: 72, available: true },
     { key: 'scenario', label: '场景编排', icon: '◇', count: 16, available: false },
-    { key: 'data', label: '数据管理', icon: '▦', count: 5, available: false },
-    { key: 'assertion', label: '断言中心', icon: '✓', count: 28, available: false },
-    { key: 'execution', label: '执行中心', icon: '▶', count: 35, available: false },
-    { key: 'healing', label: 'AI 自愈', icon: '✦', count: 4, available: false },
-    { key: 'report', label: '报告中心', icon: '▤', count: 12, available: false },
-    { key: 'settings', label: '系统设置', icon: '⚙', count: 3, available: false }
+    { key: 'data', label: '数据管理', icon: '▦', count: 5, available: true },
+    { key: 'assertion', label: '断言中心', icon: '✓', count: 28, available: true },
+    { key: 'execution', label: '执行中心', icon: '▶', count: 35, available: true },
+    { key: 'healing', label: 'AI 自愈', icon: '✦', count: 4, available: true },
+    { key: 'report', label: '报告中心', icon: '▤', count: 12, available: true },
+    { key: 'users', label: '用户管理', icon: '♙', count: 4, available: true },
+    { key: 'settings', label: '系统设置', icon: '⚙', count: 3, available: true }
   ],
   processFlow: [
     { key: 'recording', title: '录制', description: '支持手动操作录制和 AI 录制，沉淀步骤、关键截图和 DOM 快照。', targetPage: 'recording' },
@@ -85,7 +87,7 @@ export async function fetchWorkbenchSummary(fetcher = apiFetch) {
     const data = payload?.success ? payload.data : payload;
     return normalizeWorkbenchSummary(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeWorkbenchSummary(fallbackWorkbenchSummary, true);
   }
 }

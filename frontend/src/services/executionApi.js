@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient.js';
+import { isApiSessionError } from './apiClient.js';
 
 export const fallbackExecutionCenter = {
   tabs: [
@@ -142,7 +143,7 @@ export async function fetchExecutionCenter(fetcher = apiFetch) {
     }));
     return normalizeExecutionCenter(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeExecutionCenter(fallbackExecutionCenter, true);
   }
 }

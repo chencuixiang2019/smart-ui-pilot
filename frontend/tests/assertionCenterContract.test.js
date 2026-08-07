@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const appVuePath = resolve(currentDir, '../src/App.vue');
+
+test('assertion center page exposes reusable assertion workflows', async () => {
+  const source = await readFile(appVuePath, 'utf8');
+
+  assert.match(source, /activePage === 'assertion'/);
+  assert.match(source, /const assertionCenter = ref/);
+  assert.match(source, /const activeAssertionTab = ref/);
+  assert.match(source, /const assertionBusy = ref/);
+  assert.match(source, /const assertionError = ref/);
+  assert.match(source, /const assertionSearch = ref/);
+  assert.match(source, /const assertionTypeFilter = ref/);
+  assert.match(source, /const assertionDrawerOpen = ref/);
+  assert.match(source, /const assertionDraft = ref/);
+  assert.match(source, /const assertionReferences = ref/);
+  assert.match(source, /async function loadAssertionCenter/);
+  assert.match(source, /function switchAssertionTab/);
+  assert.match(source, /function openAssertionCreateDrawer/);
+  assert.match(source, /function editAssertionRule/);
+  assert.match(source, /function copyAssertionRule/);
+  assert.match(source, /async function saveAssertionRule/);
+  assert.match(source, /async function validateAssertionDraft/);
+  assert.match(source, /async function inspectAssertionReferences/);
+  assert.match(source, /async function deleteSelectedAssertion/);
+  assert.match(source, /fetchAssertionCenter/);
+  assert.match(source, /createAssertionRule/);
+  assert.match(source, /updateAssertionRule/);
+  assert.match(source, /validateAssertionExpression/);
+  assert.match(source, /fetchAssertionReferences/);
+  assert.match(source, /deleteAssertionRule/);
+  assert.match(source, /class="assertion-center-page"/);
+  assert.match(source, /class="assertion-tabs"/);
+  assert.match(source, /class="assertion-toolbar"/);
+  assert.match(source, /class="assertion-table"/);
+  assert.match(source, /class="assertion-detail-drawer"/);
+  assert.match(source, /class="assertion-dynamic-config"/);
+  assert.match(source, /class="assertion-reference-impact"/);
+  assert.match(source, /@click="openAssertionCreateDrawer"/);
+  assert.match(source, /@click="validateAssertionDraft"/);
+  assert.match(source, /@click="saveAssertionRule"/);
+  assert.match(source, /@click="inspectAssertionReferences"/);
+  assert.match(source, /@click="deleteSelectedAssertion"/);
+});

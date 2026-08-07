@@ -184,14 +184,15 @@ public class WorkbenchService {
         return Arrays.asList(
                 new WorkbenchSummary.NavItem("dashboard", "工作台", "⌂", 8, true),
                 new WorkbenchSummary.NavItem("recording", "录制中心", "●", 89, false),
-                new WorkbenchSummary.NavItem("dsl", "DSL 设计器", "{ }", 72, false),
+                new WorkbenchSummary.NavItem("dsl", "DSL 设计器", "{ }", 72, true),
                 new WorkbenchSummary.NavItem("scenario", "场景编排", "◇", 16, false),
-                new WorkbenchSummary.NavItem("data", "数据管理", "▦", 5, false),
-                new WorkbenchSummary.NavItem("assertion", "断言中心", "✓", 28, false),
-                new WorkbenchSummary.NavItem("execution", "执行中心", "▶", 35, false),
-                new WorkbenchSummary.NavItem("healing", "AI 自愈", "✦", 4, false),
-                new WorkbenchSummary.NavItem("report", "报告中心", "▤", 12, false),
-                new WorkbenchSummary.NavItem("settings", "系统设置", "⚙", 3, false)
+                new WorkbenchSummary.NavItem("data", "数据管理", "▦", 5, true),
+                new WorkbenchSummary.NavItem("assertion", "断言中心", "✓", 28, true),
+                new WorkbenchSummary.NavItem("execution", "执行中心", "▶", 35, true),
+                new WorkbenchSummary.NavItem("healing", "AI 自愈", "✦", 4, true),
+                new WorkbenchSummary.NavItem("report", "报告中心", "▤", 12, true),
+                new WorkbenchSummary.NavItem("users", "用户管理", "♙", 4, true),
+                new WorkbenchSummary.NavItem("settings", "系统设置", "⚙", 3, true)
         );
     }
 

@@ -113,6 +113,169 @@ test('apiFetch sends forbidden responses to the forbidden handler without alteri
   assert.equal(forbiddenCount, 1);
 });
 
+test('apiFetch rejects a response that belongs to an invalidated authentication session', async () => {
+  const {
+    apiFetch,
+    invalidateApiSession,
+    setCsrfToken
+  } = await loadApiClient();
+  setCsrfToken(null);
+
+  let resolveRequest;
+  const pendingResponse = apiFetch('/api/recordings', {}, () => new Promise((resolve) => {
+    resolveRequest = resolve;
+  }));
+
+  invalidateApiSession();
+  resolveRequest({
+    ok: true,
+    status: 200,
+    json: async () => ({ success: true, data: { recordings: [{ id: 'old-user-recording' }] } })
+  });
+
+  await assert.rejects(
+    pendingResponse,
+    (error) => error?.code === 'STALE_AUTHENTICATION'
+  );
+});
+
+test('apiFetch rejects when authentication changes while the response body is still downloading', async () => {
+  const {
+    apiFetch,
+    invalidateApiSession,
+    setCsrfToken
+  } = await loadApiClient();
+  setCsrfToken(null);
+
+  let resolveBody;
+  const response = {
+    ok: true,
+    status: 200,
+    clone: () => ({
+      arrayBuffer: () => new Promise((resolve) => {
+        resolveBody = resolve;
+      })
+    }),
+    json: async () => ({ success: true, data: { recordings: [{ id: 'old-user-recording' }] } })
+  };
+  const pendingResponse = apiFetch('/api/recordings', {}, async () => response);
+
+  await Promise.resolve();
+  invalidateApiSession();
+  resolveBody?.(new ArrayBuffer(0));
+
+  await assert.rejects(
+    pendingResponse,
+    (error) => error?.code === 'STALE_AUTHENTICATION'
+  );
+});
+
+test('apiFetch guards response parsing after the response object has been returned', async () => {
+  const {
+    apiFetch,
+    invalidateApiSession,
+    setCsrfToken
+  } = await loadApiClient();
+  setCsrfToken(null);
+
+  let resolveJson;
+  const response = {
+    ok: true,
+    status: 200,
+    clone: () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
+    json: () => new Promise((resolve) => {
+      resolveJson = resolve;
+    })
+  };
+  const guardedResponse = await apiFetch('/api/recordings', {}, async () => response);
+  const pendingPayload = guardedResponse.json();
+
+  invalidateApiSession();
+  resolveJson({ success: true, data: { recordings: [{ id: 'old-user-recording' }] } });
+
+  await assert.rejects(
+    pendingPayload,
+    (error) => error?.code === 'STALE_AUTHENTICATION'
+  );
+});
+
+test('apiFetch does not send an unsafe request when authentication changes during CSRF parsing', async () => {
+  const {
+    apiFetch,
+    invalidateApiSession,
+    setCsrfToken
+  } = await loadApiClient();
+  setCsrfToken(null);
+
+  let resolveCsrfPayload;
+  let targetCallCount = 0;
+  const pendingRequest = apiFetch('/api/recordings', { method: 'POST' }, async (url) => {
+    if (url === '/api/auth/csrf') {
+      return {
+        ok: true,
+        status: 200,
+        json: () => new Promise((resolve) => {
+          resolveCsrfPayload = resolve;
+        })
+      };
+    }
+    targetCallCount += 1;
+    return { ok: true, status: 200, json: async () => ({ success: true }) };
+  });
+
+  while (!resolveCsrfPayload) {
+    await Promise.resolve();
+  }
+  invalidateApiSession();
+  resolveCsrfPayload({ success: true, data: { headerName: 'X-CSRF-TOKEN', token: 'old-token' } });
+
+  await assert.rejects(
+    pendingRequest,
+    (error) => error?.code === 'STALE_AUTHENTICATION'
+  );
+  assert.equal(targetCallCount, 0);
+});
+
+test('apiFetch normalizes a delayed network failure after authentication changes as stale', async () => {
+  const {
+    apiFetch,
+    invalidateApiSession,
+    setCsrfToken
+  } = await loadApiClient();
+  setCsrfToken(null);
+
+  let rejectRequest;
+  const pendingResponse = apiFetch('/api/recordings', {}, () => new Promise((resolve, reject) => {
+    rejectRequest = reject;
+  }));
+
+  invalidateApiSession();
+  rejectRequest(new Error('network unavailable'));
+
+  await assert.rejects(
+    pendingResponse,
+    (error) => error?.code === 'STALE_AUTHENTICATION'
+  );
+});
+
+test('api session guard prevents stale tasks from committing error and final state', async () => {
+  const {
+    createApiSessionGuard,
+    invalidateApiSession
+  } = await loadApiClient();
+  const guard = createApiSessionGuard();
+  let stateWriteCount = 0;
+
+  invalidateApiSession();
+  const staleError = new Error('Authentication session changed');
+  staleError.code = 'STALE_AUTHENTICATION';
+
+  assert.equal(guard.isCurrent(), false);
+  assert.equal(guard.shouldIgnore(staleError), true);
+  assert.equal(guard.commit(() => { stateWriteCount += 1; }), false);
+  assert.equal(stateWriteCount, 0);
+});
+
 test('business services default to apiFetch while retaining a fetcher argument', async () => {
   const servicePaths = [
     '../src/services/assertionApi.js',
@@ -156,5 +319,26 @@ test('fallback loaders rethrow authorization failures instead of exposing demo d
 
   for (const loadFallback of fallbackLoaders) {
     await assert.rejects(loadFallback, /无权限执行此操作|403/);
+  }
+
+  const staleFetcher = async () => {
+    const error = new Error('Authentication session changed');
+    error.code = 'STALE_AUTHENTICATION';
+    throw error;
+  };
+  const staleFallbackLoaders = [
+    () => fetchAssertionCenter(staleFetcher),
+    () => fetchDataCenter(staleFetcher),
+    () => fetchDslDesigner(staleFetcher),
+    () => fetchExecutionCenter(staleFetcher),
+    () => fetchHealingCenter(staleFetcher),
+    () => fetchRecordingCenter(staleFetcher),
+    () => fetchReportOverview({}, staleFetcher),
+    () => fetchScenarioDesigner(staleFetcher),
+    () => fetchWorkbenchSummary(staleFetcher)
+  ];
+
+  for (const loadFallback of staleFallbackLoaders) {
+    await assert.rejects(loadFallback, (error) => error?.code === 'STALE_AUTHENTICATION');
   }
 });

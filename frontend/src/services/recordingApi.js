@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient.js';
+import { isApiSessionError } from './apiClient.js';
 
 export const fallbackRecordingCenter = {
   metrics: [
@@ -21,6 +22,10 @@ export const fallbackRecordingCenter = {
       browserType: 'chromium',
       status: 'converted',
       statusTone: 'ok',
+      scriptConfirmed: true,
+      scriptConfirmedAt: '2026-06-18 10:30',
+      recordingVideoStatus: 'ready',
+      recordingVideoPath: 'videos/rec_901/full-video.webm',
       stepCount: 5,
       dslScriptId: 'dsl_rec_901',
       dslDraft: `{
@@ -32,16 +37,16 @@ export const fallbackRecordingCenter = {
     {"action": "click", "target": "#loginBtn", "value": ""}
   ]
 }`,
-      rawRecordingDraft: `// 原始录制稿：Playwright codegen captured before cleanup
-import { test, expect } from '@playwright/test';
+      rawRecordingDraft: `# 原始录制稿：Playwright codegen Python/Pytest captured before cleanup
+from playwright.sync_api import Page, expect
 
-test('登录流程录制', async ({ page }) => {
-  await page.goto('https://test.shop.com/login');
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill('******');
-  await page.locator('#loginBtn').click();
-  await expect(page).toHaveTitle('首页');
-});
+
+def test_example(page: Page) -> None:
+    page.goto("https://test.shop.com/login")
+    page.locator("#username").fill("admin")
+    page.locator("#password").fill("******")
+    page.locator("#loginBtn").click()
+    expect(page).to_have_title("首页")
 `,
       pytestCode: `from playwright.sync_api import Page, expect
 
@@ -80,18 +85,34 @@ function normalizeRecordingCenter(data, fromFallback = false) {
 }
 
 async function unwrap(response) {
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    payload = null;
+  }
   if (!response.ok) {
-    const error = new Error(`recording api failed: ${response.status}`);
+    const error = new Error(payload?.message || `录制接口请求失败：${response.status}`);
     error.status = response.status;
     throw error;
   }
-  const payload = await response.json();
   return payload?.success ? payload.data : payload;
 }
 
 async function postJson(fetcher, url, body) {
   return unwrap(await fetcher(url, {
     method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  }));
+}
+
+async function putJson(fetcher, url, body) {
+  return unwrap(await fetcher(url, {
+    method: 'PUT',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json'
@@ -110,7 +131,7 @@ export async function fetchRecordingCenter(fetcher = apiFetch) {
     }));
     return normalizeRecordingCenter(data, false);
   } catch (error) {
-    if (error?.status === 401 || error?.status === 403) throw error;
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeRecordingCenter(fallbackRecordingCenter, true);
   }
 }
@@ -124,13 +145,98 @@ export async function createAndStartManualRecording(input, fetcher = apiFetch) {
     startUrl: input.startUrl,
     browserType: input.browserType || 'chromium',
     capturePolicy: input.capturePolicy || {
-      screenshots: 'key_only',
-      domSnapshots: 'key_only',
-      fullVideo: false
+      screenshots: 'none',
+      domSnapshots: 'none',
+      fullVideo: true
     }
   };
+  if (input.authProfileId) {
+    createPayload.authProfileId = input.authProfileId;
+  }
   const created = await postJson(fetcher, '/api/recordings', createPayload);
   return postJson(fetcher, `/api/recordings/${created.id}/start`);
+}
+
+export async function importRecordingDraft(input, fetcher = apiFetch) {
+  return postJson(fetcher, '/api/recordings/import', {
+    appId: input.appId,
+    envId: input.envId,
+    recordingName: input.recordingName,
+    startUrl: input.startUrl,
+    browserType: input.browserType || 'chromium',
+    rawRecordingDraft: input.rawRecordingDraft
+  });
+}
+
+export async function createAiRecording(input, fetcher = apiFetch) {
+  return postJson(fetcher, '/api/ai-recordings', {
+    appId: input.appId,
+    envId: input.envId,
+    businessGoal: input.businessGoal,
+    startUrl: input.startUrl,
+    allowScope: input.allowScope || [],
+    deniedActions: input.deniedActions || [],
+    naturalLanguageScript: input.naturalLanguageScript || input.businessGoal,
+    naturalLanguageScriptYaml: input.naturalLanguageScriptYaml || '',
+    executionMode: input.executionMode || 'ai',
+    aiApiEndpoint: input.aiApiEndpoint || '',
+    aiApiToken: input.aiApiToken || '',
+    accountStrategy: input.accountStrategy || 'account_pool',
+    outputFormat: input.outputFormat || 'json_yaml',
+    minConfidence: input.minConfidence ?? 85
+  });
+}
+
+export async function fetchAiProviderConfig(fetcher = apiFetch) {
+  return unwrap(await fetcher('/api/settings/ai-provider', {
+    headers: { Accept: 'application/json' }
+  }));
+}
+
+export async function saveAiProviderConfig(input, fetcher = apiFetch) {
+  return putJson(fetcher, '/api/settings/ai-provider', {
+    apiEndpoint: input.apiEndpoint || '',
+    apiToken: input.apiToken || '',
+    modelName: input.modelName || '',
+    timeoutSeconds: Number(input.timeoutSeconds) || 60,
+    visionEnabled: input.visionEnabled !== false
+  });
+}
+
+export async function suggestScriptAssistantPatch(recordingId, input, fetcher = apiFetch) {
+  return postJson(fetcher, `/api/recordings/${recordingId}/script-assistant/suggest`, {
+    instruction: input.instruction || '',
+    originalScript: input.originalScript || '',
+    useSystemConfig: input.useSystemConfig !== false,
+    apiEndpoint: input.apiEndpoint || '',
+    apiToken: input.apiToken || '',
+    modelName: input.modelName || ''
+  });
+}
+
+export async function applyScriptAssistantPatchApi(recordingId, input, fetcher = apiFetch) {
+  return postJson(fetcher, `/api/recordings/${recordingId}/script-assistant/apply`, {
+    patchedScript: input.patchedScript || ''
+  });
+}
+
+export async function runAiRecordingMvpFlow(input, fetcher = apiFetch) {
+  const created = await createAiRecording(input, fetcher);
+  const aiTaskId = created.aiTaskId;
+  await postJson(fetcher, `/api/ai-recordings/${aiTaskId}/scan-elements`);
+  await postJson(fetcher, `/api/ai-recordings/${aiTaskId}/generate-test-points`);
+  await postJson(fetcher, `/api/ai-recordings/${aiTaskId}/test-points/review`, {
+    reviewStatus: 'approved',
+    comment: '测试点通过'
+  });
+  await postJson(fetcher, `/api/ai-recordings/${aiTaskId}/generate-dsl`, {
+    formatType: input.outputFormat || 'json_yaml'
+  });
+  await postJson(fetcher, `/api/ai-recordings/${aiTaskId}/dry-run`);
+  await postJson(fetcher, `/api/ai-recordings/${aiTaskId}/script-review`, {
+    reviewStatus: 'approved'
+  });
+  return postJson(fetcher, `/api/ai-recordings/${aiTaskId}/publish`);
 }
 
 export async function startRecording(id, fetcher = apiFetch) {
@@ -143,4 +249,36 @@ export async function stopRecording(id, fetcher = apiFetch) {
 
 export async function convertRecordingToDsl(id, fetcher = apiFetch) {
   return postJson(fetcher, `/api/recordings/${id}/convert-dsl`);
+}
+
+export async function confirmRecordingScript(id, fetcher = apiFetch) {
+  return postJson(fetcher, `/api/recordings/${id}/confirm-script`);
+}
+
+export async function replayRecording(id, inputOrFetcher = {}, fetcher = apiFetch) {
+  const legacyCall = typeof inputOrFetcher === 'function';
+  const requestFetcher = legacyCall ? inputOrFetcher : fetcher;
+  const input = legacyCall ? {} : inputOrFetcher || {};
+  const structuredInput = Object.prototype.hasOwnProperty.call(input, 'runtimeValues')
+    || Object.prototype.hasOwnProperty.call(input, 'useAuthPrecondition');
+  const runtimeValues = structuredInput ? input.runtimeValues || {} : input;
+  const body = {};
+  if (Object.keys(runtimeValues).length) {
+    body.runtimeValues = runtimeValues;
+  }
+  if (structuredInput) {
+    body.useAuthPrecondition = input.useAuthPrecondition !== false;
+  }
+  return postJson(requestFetcher, `/api/recordings/${id}/replay`, body);
+}
+
+export async function copyRecording(id, fetcher = apiFetch) {
+  return postJson(fetcher, `/api/recordings/${id}/copy`);
+}
+
+export async function deleteRecording(id, fetcher = apiFetch) {
+  return unwrap(await fetcher(`/api/recordings/${id}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' }
+  }));
 }

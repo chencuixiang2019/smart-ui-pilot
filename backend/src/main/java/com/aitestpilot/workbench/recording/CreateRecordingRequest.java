@@ -8,6 +8,7 @@ public class CreateRecordingRequest {
     private String recordingName;
     private String startUrl;
     private String browserType;
+    private String authProfileId;
     private CapturePolicy capturePolicy;
 
     public String getRecordingMode() {
@@ -56,6 +57,14 @@ public class CreateRecordingRequest {
 
     public void setBrowserType(String browserType) {
         this.browserType = browserType;
+    }
+
+    public String getAuthProfileId() {
+        return authProfileId;
+    }
+
+    public void setAuthProfileId(String authProfileId) {
+        this.authProfileId = authProfileId;
     }
 
     public CapturePolicy getCapturePolicy() {
