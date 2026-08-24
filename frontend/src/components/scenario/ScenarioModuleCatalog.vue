@@ -7,7 +7,7 @@ defineProps({
   canManage: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['open-module', 'open-create']);
+const emit = defineEmits(['open-module', 'open-create', 'delete-scenario']);
 </script>
 
 <template>
@@ -24,15 +24,28 @@ const emit = defineEmits(['open-module', 'open-create']);
         </header>
 
         <div class="scenario-module-preview">
-          <button
+          <div
             v-for="scenario in module.scenarios.slice(0, 4)"
             :key="scenario.id"
-            type="button"
-            @click="emit('open-module', module.id)"
+            class="scenario-module-preview-row"
           >
-            <span>{{ scenario.name }}</span>
-            <small>{{ scenario.status === 'published' ? '已发布' : '草稿' }}</small>
-          </button>
+            <button
+              class="scenario-module-preview-open"
+              type="button"
+              @click="emit('open-module', module.id, scenario.id)"
+            >
+              <span>{{ scenario.name }}</span>
+              <small>{{ scenario.status === 'published' ? '已发布' : '草稿' }}</small>
+            </button>
+            <button
+              v-if="canManage"
+              class="scenario-module-preview-delete"
+              type="button"
+              title="删除场景"
+              :aria-label="`删除场景 ${scenario.name}`"
+              @click.stop="emit('delete-scenario', scenario)"
+            >删除</button>
+          </div>
         </div>
 
         <footer>

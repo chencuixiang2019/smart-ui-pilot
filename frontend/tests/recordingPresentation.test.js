@@ -19,7 +19,7 @@ test('statusLabel maps recording lifecycle states to Chinese UI labels', () => {
   assert.equal(statusLabel('draft'), '待开始');
   assert.equal(statusLabel('recording'), '探索中');
   assert.equal(statusLabel('script_review'), '待人工确认');
-  assert.equal(statusLabel('converted'), '已转 DSL');
+  assert.equal(statusLabel('converted'), '已确认');
   assert.equal(statusLabel('failed'), '转换失败');
   assert.equal(statusLabel('unknown'), 'unknown');
 });
@@ -27,7 +27,7 @@ test('statusLabel maps recording lifecycle states to Chinese UI labels', () => {
 test('recordingStatusLabel reflects script confirmation without changing lifecycle status', () => {
   assert.equal(recordingStatusLabel({ status: 'script_review', scriptConfirmed: true }), '已确认');
   assert.equal(recordingStatusLabel({ status: 'script_review', scriptConfirmed: false }), '待人工确认');
-  assert.equal(recordingStatusLabel({ status: 'converted', scriptConfirmed: true }), '已转 DSL');
+  assert.equal(recordingStatusLabel({ status: 'converted', scriptConfirmed: true }), '已确认');
   assert.equal(recordingStatusLabel(null), '-');
 });
 

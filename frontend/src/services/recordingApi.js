@@ -110,6 +110,71 @@ async function postJson(fetcher, url, body) {
   }));
 }
 
+function valueAsString(value) {
+  if (Array.isArray(value)) {
+    return value.filter((item) => item !== null && item !== undefined).join('\n').trim();
+  }
+  return value === null || value === undefined ? '' : String(value).trim();
+}
+
+function valueAsList(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => valueAsString(item)).filter(Boolean);
+  }
+  return valueAsString(value).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+}
+
+function validateAiApiEndpoint(endpoint, startUrl) {
+  const apiEndpoint = valueAsString(endpoint);
+  if (!apiEndpoint) {
+    return apiEndpoint;
+  }
+  let parsed;
+  try {
+    parsed = new URL(apiEndpoint);
+  } catch (error) {
+    throw new Error('AI API 地址格式不正确，请填写模型服务接口地址。');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('AI API 地址格式不正确，请填写 http 或 https 接口地址。');
+  }
+  if (parsed.hash || /\/#\//.test(apiEndpoint)) {
+    throw new Error('AI API 地址不能填写被测页面地址，请填写模型服务接口地址。');
+  }
+  const targetUrl = valueAsString(startUrl);
+  if (targetUrl) {
+    try {
+      const target = new URL(targetUrl);
+      if (target.host === parsed.host && target.hash) {
+        throw new Error('AI API 地址不能填写被测页面地址，请填写模型服务接口地址。');
+      }
+    } catch (error) {
+      if (error?.message?.includes('AI API 地址')) throw error;
+    }
+  }
+  return apiEndpoint;
+}
+
+export function buildAiRecordingCreatePayload(input = {}) {
+  return {
+    appId: input.appId,
+    envId: input.envId,
+    authProfileId: valueAsString(input.authProfileId),
+    businessGoal: valueAsString(input.businessGoal),
+    startUrl: valueAsString(input.startUrl),
+    allowScope: valueAsList(input.allowScope),
+    deniedActions: valueAsList(input.deniedActions),
+    naturalLanguageScript: valueAsString(input.naturalLanguageScript) || valueAsString(input.businessGoal),
+    naturalLanguageScriptYaml: valueAsString(input.naturalLanguageScriptYaml),
+    executionMode: valueAsString(input.executionMode) || 'ai',
+    aiApiEndpoint: validateAiApiEndpoint(input.aiApiEndpoint, input.startUrl),
+    aiApiToken: valueAsString(input.aiApiToken),
+    accountStrategy: valueAsString(input.accountStrategy) || 'account_pool',
+    outputFormat: valueAsString(input.outputFormat) || 'json_yaml',
+    minConfidence: input.minConfidence ?? 85
+  };
+}
+
 async function putJson(fetcher, url, body) {
   return unwrap(await fetcher(url, {
     method: 'PUT',
@@ -164,27 +229,13 @@ export async function importRecordingDraft(input, fetcher = apiFetch) {
     recordingName: input.recordingName,
     startUrl: input.startUrl,
     browserType: input.browserType || 'chromium',
+    sourceFileName: input.sourceFileName || input.fileName || '',
     rawRecordingDraft: input.rawRecordingDraft
   });
 }
 
 export async function createAiRecording(input, fetcher = apiFetch) {
-  return postJson(fetcher, '/api/ai-recordings', {
-    appId: input.appId,
-    envId: input.envId,
-    businessGoal: input.businessGoal,
-    startUrl: input.startUrl,
-    allowScope: input.allowScope || [],
-    deniedActions: input.deniedActions || [],
-    naturalLanguageScript: input.naturalLanguageScript || input.businessGoal,
-    naturalLanguageScriptYaml: input.naturalLanguageScriptYaml || '',
-    executionMode: input.executionMode || 'ai',
-    aiApiEndpoint: input.aiApiEndpoint || '',
-    aiApiToken: input.aiApiToken || '',
-    accountStrategy: input.accountStrategy || 'account_pool',
-    outputFormat: input.outputFormat || 'json_yaml',
-    minConfidence: input.minConfidence ?? 85
-  });
+  return postJson(fetcher, '/api/ai-recordings', buildAiRecordingCreatePayload(input));
 }
 
 export async function fetchAiProviderConfig(fetcher = apiFetch) {

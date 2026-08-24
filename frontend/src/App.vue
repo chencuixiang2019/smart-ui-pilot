@@ -76,6 +76,7 @@ import {
 } from './services/assertionApi.js';
 import {
   analyzeExecutionFailure,
+  buildScenarioExecutionTasks,
   cancelExecutionTask,
   createExecutionTask,
   fallbackExecutionCenter,
@@ -96,9 +97,13 @@ import {
 import {
   exportReport,
   fallbackReportCenter,
+  fallbackReportDetail,
   fallbackReportFailures,
+  fallbackReportList,
   fallbackReportTrends,
+  fetchReportDetail,
   fetchReportFailures,
+  fetchReportList,
   fetchReportOverview,
   fetchReportTrends
 } from './services/reportApi.js';
@@ -315,10 +320,18 @@ const executionFilters = ref({
   executor: 'all'
 });
 const executionDrawerOpen = ref(false);
+const executionDetailDrawerOpen = ref(false);
 const executionTaskDraft = ref({});
 const selectedExecutionTask = ref(fallbackExecutionCenter.selectedTask);
 const executionLogs = ref(fallbackExecutionCenter.selectedTask?.logs || []);
 const healingAnalysis = ref(null);
+const executionExecutorOptions = computed(() => {
+  const executor = executionCurrentExecutor.value;
+  if (executor) {
+    return [{ value: executor, label: executor }];
+  }
+  return executionCenter.value.executorOptions || [];
+});
 const healingCenter = ref(fallbackHealingCenter);
 const activeHealingTab = ref('analysis');
 const healingBusy = ref(false);
@@ -335,14 +348,21 @@ const reportError = ref('');
 const reportMessage = ref('');
 const reportFilters = ref({
   dateRange: 'last7days',
-  appId: 'app_shop',
+  appId: 'app_001',
   envId: 'all',
   scenarioId: 'all',
   status: 'all'
 });
 const reportTrends = ref(fallbackReportTrends);
 const reportFailures = ref(fallbackReportFailures);
+const reportList = ref(fallbackReportList);
+const selectedReportDetail = ref(null);
+const selectedReportRow = ref(null);
+const reportViewMode = ref('list');
 const reportExportResult = ref(null);
+const selectedAllureSuiteCaseId = ref('');
+const allureSuiteSearch = ref('');
+const allureSuiteDetailTab = ref('overview');
 
 const HIDDEN_NAV_KEYS = new Set(['dsl', 'assertion', 'healing']);
 const MENU_PERMISSION_MAP = Object.freeze({
@@ -370,6 +390,14 @@ const currentUserInitial = computed(() => (
   || currentUser.value?.name?.trim()?.charAt(0)
   || '?'
 ));
+const executionCurrentExecutor = computed(() => (
+  currentUser.value?.username?.trim()
+  || currentUser.value?.name?.trim()
+  || ''
+));
+function executionExecutorName(task) {
+  return executionCurrentExecutor.value || task?.executor || '-';
+}
 const canManageRecording = computed(() => hasPermission('action.recording.manage'));
 const canManageScenario = computed(() => hasPermission('action.scenario.manage'));
 const canRunScenario = computed(() => hasPermission('action.execution.run'));
@@ -420,6 +448,7 @@ function defaultImportForm() {
     recordingName: '导入登录录制',
     startUrl: 'https://test.shop.com/login',
     browserType: 'chromium',
+    sourceFileName: '',
     rawRecordingDraft: `from playwright.sync_api import Page, expect
 
 
@@ -458,6 +487,7 @@ function defaultAiForm() {
   return {
     appId: 'app_001',
     envId: 'env_test',
+    authProfileId: '',
     businessGoal: '以普通买家身份登录，搜索 iPhone，加入购物车并走到支付确认页，不提交真实支付。',
     startUrl: 'https://test.shop.com/login',
     allowScope: 'https://test.shop.com/*',
@@ -622,6 +652,10 @@ const aiExecutionStatusTone = computed(() => {
   }
   return 'gray';
 });
+function recordingArtifactLabel(recording) {
+  return recording?.dslScriptId || recording?.sourceFileName || '待生成';
+}
+
 const isRecordingDetailEditable = computed(() => recordingDetailMode.value !== 'view');
 const detailValidationStats = computed(() => {
   const results = recordingValidation.value.results || [];
@@ -758,6 +792,11 @@ const recordingAuthProfileOptions = computed(() => filterUsableAuthProfiles(
   manualForm.value.appId,
   manualForm.value.envId
 ));
+const aiRecordingAuthProfileOptions = computed(() => filterUsableAuthProfiles(
+  dataCenter.value.authProfiles || [],
+  aiForm.value.appId,
+  aiForm.value.envId
+));
 const filteredDataAccounts = computed(() => filterDataItems(dataCenter.value.accounts || [], [
   'username',
   'role',
@@ -872,7 +911,8 @@ const filteredExecutionTasks = computed(() => {
     if (filters.status !== 'all' && task.status !== filters.status) {
       return false;
     }
-    if (filters.executor !== 'all' && task.executor !== filters.executor) {
+    const executorName = executionExecutorName(task);
+    if (filters.executor !== 'all' && executorName !== filters.executor) {
       return false;
     }
     if (!keyword) {
@@ -882,7 +922,7 @@ const filteredExecutionTasks = computed(() => {
       task.name,
       task.scenarioName,
       task.environmentName,
-      task.executor,
+      executorName,
       task.statusLabel
     ].some((value) => String(value || '').toLowerCase().includes(keyword));
   });
@@ -902,6 +942,19 @@ const executionScreenshotLabel = computed(() => {
     return '实时浏览器截图';
   }
   return '执行截图快照';
+});
+const executionDetailProgressStats = computed(() => {
+  const task = selectedExecutionTask.value || {};
+  const steps = Array.isArray(task.steps) ? task.steps : [];
+  const countByStatus = (statuses) => steps.filter((step) => statuses.includes(step.status)).length;
+  return {
+    total: Number(task.totalSteps) || steps.length || 0,
+    passed: countByStatus(['passed', 'success']),
+    failed: countByStatus(['failed']),
+    skipped: countByStatus(['skipped', 'canceled']),
+    running: countByStatus(['running']),
+    current: task.currentStepName || '暂无当前节点'
+  };
 });
 const activeHealingTabConfig = computed(() => {
   return healingCenter.value.tabs?.find((tab) => tab.key === activeHealingTab.value)
@@ -961,6 +1014,19 @@ const reportFailureItems = computed(() => {
     : reportCenter.value.failureTop5 || [];
 });
 const reportQualityScenarios = computed(() => reportCenter.value.qualityScenarios || []);
+const reportListItems = computed(() => reportList.value.items || []);
+const reportFilterOptions = computed(() => {
+  return reportList.value.filterOptions
+    || reportCenter.value.filterOptions
+    || fallbackReportList.filterOptions
+    || {};
+});
+const reportListPassRate = computed(() => {
+  const counts = reportList.value.statusCounts || {};
+  const total = Number(counts.total) || reportListItems.value.length || 0;
+  if (!total) return '0.0';
+  return ((Number(counts.passed) || 0) * 100 / total).toFixed(1);
+});
 const reportMaxTrendTotal = computed(() => {
   const max = Math.max(...(reportTrends.value.points || []).map((point) => Number(point.total) || 0), 0);
   return reportTrends.value.maxTotal || max || 1;
@@ -980,10 +1046,331 @@ const reportTrendPoints = computed(() => {
 });
 const reportDonutStyle = computed(() => distributionStyle(reportCenter.value.resultDistribution || []));
 const reportEnvironmentDonutStyle = computed(() => distributionStyle(reportCenter.value.environmentDistribution || []));
+const reportTotalCaseCount = computed(() => {
+  const explicitTotal = toReportNumber(reportCenter.value.totalCases);
+  if (explicitTotal > 0) return explicitTotal;
+  return (reportCenter.value.resultDistribution || []).reduce((sum, item) => sum + toReportNumber(item.value), 0);
+});
+const allureBrokenCount = computed(() => {
+  return reportFailureItems.value.reduce((sum, item) => {
+    return isAllureBrokenFailure(item) ? sum + toReportNumber(item.count || 1) : sum;
+  }, 0);
+});
+const allureFailureTotalCount = computed(() => {
+  return reportDistributionValueByColor('#ef4444')
+    || toReportNumber(reportFailures.value.totalFailures)
+    || reportMetricValueByTone('red');
+});
+const allurePassedCount = computed(() => {
+  return reportDistributionValueByColor('#16a34a')
+    || reportMetricValueByTone('green');
+});
+const allureFailedCount = computed(() => Math.max(0, allureFailureTotalCount.value - allureBrokenCount.value));
+const allureSkippedCount = computed(() => {
+  const skipped = (reportCenter.value.resultDistribution || []).find((item) => {
+    const label = String(item.label || '').toLowerCase();
+    const color = String(item.color || '').toLowerCase();
+    return color === '#f97316'
+      || label.includes('skip')
+      || label.includes('pending')
+      || label.includes('review');
+  });
+  return toReportNumber(skipped?.value);
+});
+const allureStatusCards = computed(() => {
+  const counts = reportViewMode.value === 'detail' && selectedReportDetail.value
+    ? selectedReportDetail.value.summary || {}
+    : reportList.value.statusCounts || {};
+  const total = Math.max(toReportNumber(counts.total) || reportListItems.value.length || reportTotalCaseCount.value, 1);
+  return [
+    {
+      key: 'passed',
+      label: 'Passed',
+      value: toReportNumber(counts.passed) || allurePassedCount.value,
+      tone: 'passed',
+      detail: '执行通过',
+      percentage: formatReportPercent(toReportNumber(counts.passed) || allurePassedCount.value, total)
+    },
+    {
+      key: 'failed',
+      label: 'Failed',
+      value: toReportNumber(counts.failed) || allureFailedCount.value,
+      tone: 'failed',
+      detail: '业务断言失败',
+      percentage: formatReportPercent(toReportNumber(counts.failed) || allureFailedCount.value, total)
+    },
+    {
+      key: 'broken',
+      label: 'Broken',
+      value: toReportNumber(counts.broken) || allureBrokenCount.value,
+      tone: 'broken',
+      detail: '环境或脚本异常',
+      percentage: formatReportPercent(toReportNumber(counts.broken) || allureBrokenCount.value, total)
+    },
+    {
+      key: 'skipped',
+      label: 'Skipped',
+      value: toReportNumber(counts.skipped) || allureSkippedCount.value,
+      tone: 'skipped',
+      detail: '未执行或待确认',
+      percentage: formatReportPercent(toReportNumber(counts.skipped) || allureSkippedCount.value, total)
+    }
+  ];
+});
+const allureFailureCategories = computed(() => {
+  const categories = new Map();
+  reportFailureItems.value.forEach((item) => {
+    const label = item.failureTypeLabel || item.failureType || '未分类失败';
+    const current = categories.get(label) || {
+      label,
+      count: 0,
+      tone: isAllureBrokenFailure(item) ? 'broken' : 'failed',
+      examples: []
+    };
+    current.count += toReportNumber(item.count || 1);
+    if (current.examples.length < 2) {
+      current.examples.push(item.name || item.scenarioName || item.executionTaskId || '-');
+    }
+    categories.set(label, current);
+  });
+  const maxCount = Math.max(...Array.from(categories.values()).map((item) => item.count), 1);
+  return Array.from(categories.values())
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 5)
+    .map((item) => ({
+      ...item,
+      width: `${Math.max(8, Math.round((item.count / maxCount) * 100))}%`
+    }));
+});
+const allureTestCaseRows = computed(() => {
+  const detail = selectedReportDetail.value;
+  if (!detail?.suites?.length) return [];
+  const rows = [];
+  detail.suites.forEach((suite) => {
+    (suite.groups || []).forEach((group) => {
+      (group.cases || []).forEach((testCase, index) => {
+        rows.push(normalizeAllureTestCase(detail, suite, group, testCase, index));
+      });
+    });
+  });
+  return rows;
+});
+
+const filteredAllureTestCaseRows = computed(() => {
+  const keyword = allureSuiteSearch.value.trim().toLowerCase();
+  if (!keyword) {
+    return allureTestCaseRows.value;
+  }
+  return allureTestCaseRows.value.filter((row) => [
+    row.name,
+    row.fullName,
+    row.suite,
+    row.groupName,
+    row.taskId,
+    row.reportId,
+    row.envName,
+    row.reason,
+    row.statusText
+  ].some((value) => String(value || '').toLowerCase().includes(keyword)));
+});
+
+const allureSuiteTree = computed(() => {
+  const rows = filteredAllureTestCaseRows.value;
+  const suites = new Map();
+  rows.forEach((row) => {
+    const suiteName = row.suite || 'AI TestPilot suite';
+    const suite = suites.get(suiteName) || {
+      id: `suite-${suiteName}`,
+      name: suiteName,
+      subtitle: selectedReportDetail.value?.scenarioContent || `${rows.length} 个测试用例`,
+      counts: emptyAllureStatusCounts(),
+      groups: new Map()
+    };
+    const groupName = row.groupName || '脚本节点';
+    const group = suite.groups.get(groupName) || {
+      id: row.groupId || `folder-${groupName}`,
+      name: groupName,
+      type: 'folder',
+      subtitle: row.groupSubtitle || '执行脚本节点',
+      counts: emptyAllureStatusCounts(),
+      cases: []
+    };
+    group.cases.push(row);
+    group.counts = countAllureStatuses(group.cases);
+    suite.groups.set(groupName, group);
+    suite.counts = countAllureStatuses(rows.filter((item) => item.suite === suiteName));
+    suites.set(suiteName, suite);
+  });
+
+  return Array.from(suites.values()).map((suite) => ({
+    ...suite,
+    groups: Array.from(suite.groups.values())
+  }));
+});
+
+const selectedAllureSuiteCase = computed(() => {
+  return allureTestCaseRows.value.find((row) => row.id === selectedAllureSuiteCaseId.value)
+    || allureTestCaseRows.value[0]
+    || null;
+});
+
+const selectedAllureSuiteCaseParameters = computed(() => {
+  const row = selectedAllureSuiteCase.value;
+  if (!row) return [];
+  if (Array.isArray(row.parameters) && row.parameters.length) {
+    return row.parameters;
+  }
+  return [
+    { name: 'scenario', value: row.name },
+    { name: 'environment', value: row.envName },
+    { name: 'executionTask', value: row.taskId || '-' },
+    { name: 'reportId', value: row.reportId || '未生成' }
+  ];
+});
+
+const selectedAllureSuiteCaseHistory = computed(() => {
+  const row = selectedAllureSuiteCase.value;
+  if (!row) return [];
+  return [
+    { label: '最近结果', value: row.statusText || '-' },
+    { label: '耗时', value: row.duration || '-' },
+    { label: '执行摘要', value: row.reason || '-' },
+    { label: '报告 ID', value: row.reportId || '-' }
+  ];
+});
+
+watch(allureTestCaseRows, (rows) => {
+  if (!rows.some((row) => row.id === selectedAllureSuiteCaseId.value)) {
+    selectedAllureSuiteCaseId.value = rows[0]?.id || '';
+  }
+}, { immediate: true });
+
+function selectAllureSuiteCase(row) {
+  selectedAllureSuiteCaseId.value = row?.id || '';
+  allureSuiteDetailTab.value = 'overview';
+}
+
+function normalizeAllureTestCase(detail, suite, group, testCase, index) {
+  const tone = normalizeAllureTone(testCase?.tone || testCase?.statusTone, testCase?.status);
+  return {
+    id: testCase?.id || `${group?.id || 'case'}-${index}`,
+    name: testCase?.name || `Testcase ${index + 1}`,
+    fullName: testCase?.fullName || `${suite?.name || detail?.scenarioName || 'suite'}#${testCase?.name || index + 1}`,
+    suite: suite?.name || detail?.scenarioName || 'AI TestPilot suite',
+    groupId: group?.id || '',
+    groupName: group?.name || '脚本节点',
+    groupSubtitle: group?.subtitle || '',
+    taskId: detail?.executionTaskId || '-',
+    reportId: detail?.reportId || '',
+    envName: detail?.environmentName || detail?.envId || '-',
+    duration: testCase?.duration || '-',
+    reason: testCase?.reason || reportStatusLabel(testCase?.status, tone),
+    status: testCase?.status || '',
+    statusText: testCase?.statusText || reportStatusLabel(testCase?.status, tone),
+    tone,
+    steps: Array.isArray(testCase?.steps) ? testCase.steps : [],
+    attachments: Array.isArray(testCase?.attachments) ? testCase.attachments : [],
+    parameters: Array.isArray(testCase?.parameters) ? testCase.parameters : [],
+    source: detail?.executionTaskId ? { executionTaskId: detail.executionTaskId, reportId: detail.reportId } : null
+  };
+}
+
+function emptyAllureStatusCounts() {
+  return { passed: 0, failed: 0, broken: 0, skipped: 0 };
+}
+
+function countAllureStatuses(rows) {
+  return (rows || []).reduce((counts, row) => {
+    const tone = normalizeAllureTone(row?.tone, row?.status);
+    counts[tone] += 1;
+    return counts;
+  }, emptyAllureStatusCounts());
+}
+
+function normalizeAllureTone(tone, status = '') {
+  if (['passed', 'failed', 'broken', 'skipped'].includes(tone)) return tone;
+  if (status === 'success' || status === 'passed') return 'passed';
+  if (status === 'failed') return 'failed';
+  if (status === 'broken') return 'broken';
+  return 'skipped';
+}
+
+function reportStatusLabel(status, tone = '') {
+  if (status === 'success' || status === 'passed' || tone === 'passed') return 'Passed';
+  if (status === 'failed' || tone === 'failed') return 'Failed';
+  if (tone === 'broken') return 'Broken';
+  return 'Skipped';
+}
+
+function reportListStatusLabel(row) {
+  if (row?.statusLabel) return row.statusLabel;
+  if (row?.status === 'success') return '通过';
+  if (row?.status === 'failed') return '失败';
+  if (row?.status === 'running') return '执行中';
+  return '待执行';
+}
+
+function reportListStatusTone(row) {
+  return normalizeAllureTone(row?.statusTone, row?.status);
+}
+
+function allureScenarioStatusText(item) {
+  if (item?.statusTone === 'bad') {
+    return toReportNumber(item.healthScore) < 70 ? 'Broken' : 'Failed';
+  }
+  if (item?.statusTone === 'ok') return 'Passed';
+  if (item?.statusTone === 'run') return 'Running';
+  return 'Skipped';
+}
+
+function allureScenarioTone(item) {
+  if (item?.statusTone === 'bad') {
+    return toReportNumber(item.healthScore) < 70 ? 'broken' : 'failed';
+  }
+  if (item?.statusTone === 'ok') return 'passed';
+  if (item?.statusTone === 'run') return 'skipped';
+  return 'skipped';
+}
+
+function allureScenarioReason(item) {
+  if (item?.statusTone === 'warn') return item.status || '未执行';
+  if (item?.statusTone === 'run') return item.status || '运行中';
+  return item?.status || '全部通过';
+}
 
 function denyUnauthorizedAction() {
   authorizationMessage.value = '无权限执行此操作';
   return false;
+}
+
+function toReportNumber(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
+  const parsed = Number(String(value ?? '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatReportPercent(value, total) {
+  if (!total) return '0%';
+  return `${((toReportNumber(value) / total) * 100).toFixed(1)}%`;
+}
+
+function reportDistributionValueByColor(color) {
+  const target = String(color || '').toLowerCase();
+  const item = (reportCenter.value.resultDistribution || []).find((entry) => {
+    return String(entry.color || '').toLowerCase() === target;
+  });
+  return toReportNumber(item?.value);
+}
+
+function reportMetricValueByTone(tone) {
+  const item = (reportCenter.value.metrics || []).find((entry) => entry.tone === tone);
+  return toReportNumber(item?.value);
+}
+
+function isAllureBrokenFailure(item) {
+  return ['network_error', 'wait_timeout', 'script_error', 'system_error'].includes(item?.failureType);
 }
 
 function canRunRecordingAction(action) {
@@ -1079,6 +1466,10 @@ function resetAuthenticatedSelections() {
   reportCenter.value = { ...fallbackReportCenter, metrics: [], qualityScenarios: [], failureTop5: [], fromFallback: false };
   reportTrends.value = { ...fallbackReportTrends, points: [] };
   reportFailures.value = { ...fallbackReportFailures, items: [] };
+  reportList.value = { ...fallbackReportList, items: [], fromFallback: false };
+  selectedReportDetail.value = null;
+  selectedReportRow.value = null;
+  reportViewMode.value = 'list';
   selectedRecording.value = null;
   selectedScenario.value = null;
   selectedExecutionTask.value = null;
@@ -1092,6 +1483,7 @@ function resetAuthenticatedSelections() {
   showScriptAssistantModal.value = false;
   dataDrawerOpen.value = false;
   executionDrawerOpen.value = false;
+  executionDetailDrawerOpen.value = false;
   revealedSecrets.value = {};
   selectedImportFile.value = null;
   selectedAiNaturalLanguageFile.value = null;
@@ -1541,12 +1933,14 @@ async function loadReportCenter() {
   reportError.value = '';
   try {
     const params = reportQueryParams();
-    const [overview, trends, failures] = await Promise.all([
+    const [list, overview, trends, failures] = await Promise.all([
+      fetchReportList(params),
       fetchReportOverview(params),
       fetchReportTrends(params),
       fetchReportFailures(params)
     ]);
     sessionGuard.commit(() => {
+      reportList.value = list;
       reportCenter.value = overview;
       reportTrends.value = trends;
       reportFailures.value = failures;
@@ -1562,6 +1956,60 @@ async function loadReportCenter() {
       reportBusy.value = false;
     });
   }
+}
+
+async function openReportDetail(row) {
+  const sessionGuard = createApiSessionGuard();
+  if (!row?.reportId) return;
+  reportBusy.value = true;
+  reportError.value = '';
+  reportMessage.value = '';
+  try {
+    const detail = await fetchReportDetail(row.reportId);
+    sessionGuard.commit(() => {
+      selectedReportRow.value = row;
+      selectedReportDetail.value = detail;
+      reportViewMode.value = 'detail';
+      selectedAllureSuiteCaseId.value = firstAllureCaseId(detail);
+      allureSuiteDetailTab.value = 'overview';
+      allureSuiteSearch.value = '';
+    });
+  } catch (error) {
+    if (sessionGuard.shouldIgnore(error)) return;
+    reportError.value = error.message || '加载报告详情失败。';
+  } finally {
+    sessionGuard.commit(() => {
+      reportBusy.value = false;
+    });
+  }
+}
+
+function backToReportList() {
+  reportViewMode.value = 'list';
+  selectedReportDetail.value = null;
+  selectedReportRow.value = null;
+  selectedAllureSuiteCaseId.value = '';
+  allureSuiteSearch.value = '';
+  allureSuiteDetailTab.value = 'overview';
+}
+
+async function refreshSelectedReportDetail() {
+  if (selectedReportRow.value?.reportId) {
+    await openReportDetail(selectedReportRow.value);
+  } else {
+    await refreshReportCenter();
+  }
+}
+
+function firstAllureCaseId(detail) {
+  const suites = detail?.suites || [];
+  for (const suite of suites) {
+    for (const group of suite.groups || []) {
+      const firstCase = group.cases?.[0];
+      if (firstCase?.id) return firstCase.id;
+    }
+  }
+  return '';
 }
 
 function switchReportTab(tabKey) {
@@ -1640,6 +2088,35 @@ async function openFailureExecutionTask(failure) {
       executionMessage.value = `未找到执行任务 ${executionTaskId}，已打开执行中心。`;
     });
   }
+}
+
+async function openReportExecutionTask(row) {
+  if (!row?.taskId || row.taskId === '-') {
+    return;
+  }
+  await openFailureExecutionTask({ executionTaskId: row.taskId, reportId: row.reportId });
+}
+
+function reportAttachmentImageSrc(attachment) {
+  if (!attachment || attachment.type !== 'image') return '';
+  if (attachment.url) return attachment.url;
+  return isRealValidationScreenshotDataUrl(attachment.content) ? attachment.content : '';
+}
+
+function canPreviewReportAttachment(attachment) {
+  return Boolean(reportAttachmentImageSrc(attachment));
+}
+
+function openReportAttachmentPreview(attachment) {
+  const src = reportAttachmentImageSrc(attachment);
+  if (!src) return;
+  imagePreview.value = {
+    open: true,
+    src,
+    title: attachment.name || '报告截图',
+    target: selectedAllureSuiteCase.value?.name || selectedReportDetail.value?.scenarioName || '',
+    ref: attachment.ref || attachment.url || ''
+  };
 }
 
 function switchHealingTab(tabKey) {
@@ -1811,12 +2288,81 @@ function syncExecutionSelection(center) {
   executionLogs.value = selectedExecutionTask.value?.logs || [];
 }
 
+async function applyScenarioRowsToExecutionCenter(center) {
+  try {
+    const scenarioCenter = await fetchScenarioDesigner();
+    const scenarioRows = buildScenarioExecutionTasks(scenarioCenter.scenarios || [], center.tasks || [], center);
+    if (!scenarioRows.length) {
+      return center;
+    }
+    return {
+      ...center,
+      tasks: scenarioRows,
+      selectedTask: scenarioRows.find((task) => task.executionTaskId === center.selectedTask?.id)
+        || scenarioRows[0]
+        || null,
+      scenarioOptions: scenarioRows.map((task) => ({ value: task.scenarioId, label: task.scenarioName }))
+    };
+  } catch (error) {
+    return center;
+  }
+}
+
+function executionTaskIdForScenarioRow(task) {
+  if (!task) return '';
+  if (task.executionTaskId) return task.executionTaskId;
+  return task.sourceType === 'scenario' ? '' : task.id;
+}
+
+function mergeScenarioRowWithExecutionTask(row, detail) {
+  if (!row?.sourceType || row.sourceType !== 'scenario') {
+    return detail;
+  }
+  return {
+    ...row,
+    ...detail,
+    sourceType: 'scenario',
+    name: row.name,
+    scenarioId: row.scenarioId,
+    scenarioName: row.scenarioName,
+    scenarioDescription: row.scenarioDescription,
+    executionTaskId: detail.id || row.executionTaskId,
+    totalSteps: row.totalSteps || detail.totalSteps,
+    currentStepName: row.currentStepName || detail.currentStepName,
+    screenshot: row.screenshot || detail.screenshot || '',
+    videoPath: row.videoPath || detail.videoPath || detail.video || '',
+    reportId: row.reportId || detail.reportId || '',
+    steps: row.steps?.length ? row.steps : (detail.steps || []),
+    logs: row.logs?.length ? row.logs : (detail.logs || []),
+    canExecuteScenario: true,
+    canPauseScenario: detail.status === 'running'
+  };
+}
+
+function markScenarioTaskAsRunning(task, executionTaskId = '') {
+  const nextTaskId = executionTaskId || task?.executionTaskId || '';
+  return {
+    ...task,
+    executionTaskId: nextTaskId,
+    status: 'running',
+    statusLabel: '运行中',
+    statusTone: 'run',
+    progress: Math.max(Number(task?.progress) || 0, 1),
+    currentStepName: task?.currentStepName || '场景已进入 Worker 队列',
+    canPauseScenario: Boolean(executionTaskId)
+  };
+}
+
+function shouldKeepScenarioTaskRunning(task) {
+  return !['success', 'failed', 'canceled'].includes(task?.status);
+}
+
 async function loadExecutionCenter() {
   const sessionGuard = createApiSessionGuard();
   executionBusy.value = true;
   executionError.value = '';
   try {
-    const center = await fetchExecutionCenter();
+    const center = await applyScenarioRowsToExecutionCenter(await fetchExecutionCenter());
     sessionGuard.commit(() => {
       executionCenter.value = center;
       syncExecutionSelection(center);
@@ -1853,7 +2399,7 @@ function defaultExecutionTaskDraft() {
     scenarioId: executionCenter.value.scenarioOptions?.[0]?.value || 'scn_login_smoke',
     envId: executionCenter.value.environmentOptions?.[0]?.value || 'env_test',
     datasetId: 'dataset_login',
-    executor: executionCenter.value.executorOptions?.[0]?.value || '张三',
+    executor: executionCurrentExecutor.value || executionCenter.value.executorOptions?.[0]?.value || 'admin',
     browser: 'chromium',
     retryCount: 1,
     notifyOnFailure: true,
@@ -1875,9 +2421,15 @@ function closeExecutionDrawer() {
   }
 }
 
+function closeExecutionDetailDrawer() {
+  executionDetailDrawerOpen.value = false;
+}
+
 function upsertExecutionTask(task) {
   const tasks = executionCenter.value.tasks || [];
-  const index = tasks.findIndex((item) => item.id === task.id);
+  const index = task.sourceType === 'scenario'
+    ? tasks.findIndex((item) => item.sourceType === 'scenario' && item.scenarioId === task.scenarioId)
+    : tasks.findIndex((item) => item.id === task.id);
   if (index >= 0) {
     tasks.splice(index, 1, task);
   } else {
@@ -1891,7 +2443,10 @@ function upsertExecutionTask(task) {
 async function createExecutionTaskFromDrawer() {
   if (!canRunExecution.value) return denyUnauthorizedAction();
   const sessionGuard = createApiSessionGuard();
-  const taskDraft = { ...executionTaskDraft.value };
+  const taskDraft = {
+    ...executionTaskDraft.value,
+    executor: executionCurrentExecutor.value || executionTaskDraft.value.executor || 'admin'
+  };
   executionBusy.value = true;
   executionError.value = '';
   try {
@@ -1920,11 +2475,19 @@ async function selectExecutionTask(task) {
   if (!task) {
     return;
   }
+  selectedExecutionTask.value = task;
+  executionLogs.value = task.logs || [];
+  healingAnalysis.value = null;
+  executionDetailDrawerOpen.value = true;
+  const executionTaskId = executionTaskIdForScenarioRow(task);
+  if (!executionTaskId) {
+    return;
+  }
   const sessionGuard = createApiSessionGuard();
   executionBusy.value = true;
   executionError.value = '';
   try {
-    const detail = await fetchExecutionTask(task.id);
+    const detail = mergeScenarioRowWithExecutionTask(task, await fetchExecutionTask(executionTaskId));
     sessionGuard.commit(() => {
       selectedExecutionTask.value = detail;
       executionLogs.value = detail.logs || [];
@@ -1945,12 +2508,94 @@ async function selectExecutionTask(task) {
   }
 }
 
+async function runExecutionScenario(task) {
+  if (!canRunExecution.value) return denyUnauthorizedAction();
+  if (!task?.scenarioId) return;
+  const sessionGuard = createApiSessionGuard();
+  const taskWithExecutor = {
+    ...task,
+    executor: executionExecutorName(task)
+  };
+  const pendingTask = markScenarioTaskAsRunning(taskWithExecutor);
+  upsertExecutionTask(pendingTask);
+  executionBusy.value = true;
+  executionError.value = '';
+  executionMessage.value = '';
+  try {
+    const scenario = await runScenario(task.scenarioId, {
+      envId: task.envId || 'env_test',
+      datasetId: task.datasetId || 'loginData',
+      executor: executionExecutorName(task)
+    });
+    const executionTaskId = scenario.executionTaskId;
+    let updatedTask = markScenarioTaskAsRunning({
+      ...taskWithExecutor,
+      executionTaskId
+    }, executionTaskId);
+    if (executionTaskId) {
+      const detail = await fetchExecutionTask(executionTaskId);
+      const scenarioRows = buildScenarioExecutionTasks([scenario], [detail], {
+        environmentOptions: executionCenter.value.environmentOptions
+      });
+      updatedTask = mergeScenarioRowWithExecutionTask(scenarioRows[0] || task, detail);
+      updatedTask.executor = executionExecutorName(updatedTask);
+      if (shouldKeepScenarioTaskRunning(updatedTask)) {
+        updatedTask = markScenarioTaskAsRunning(updatedTask, executionTaskId);
+      }
+    }
+    sessionGuard.commit(() => {
+      upsertExecutionTask(updatedTask);
+      activeExecutionTab.value = 'immediate';
+      healingAnalysis.value = null;
+      executionMessage.value = shouldKeepScenarioTaskRunning(updatedTask)
+        ? `${task.scenarioName || task.name} 已开始执行。`
+        : `${task.scenarioName || task.name} 执行完成，结果：${updatedTask.statusLabel || updatedTask.status}。`;
+    });
+  } catch (error) {
+    if (sessionGuard.shouldIgnore(error)) return;
+    executionError.value = error.message || '执行场景失败，请先确认场景已校验通过。';
+  } finally {
+    sessionGuard.commit(() => {
+      executionBusy.value = false;
+    });
+  }
+}
+
+async function pauseExecutionScenario(task) {
+  if (!canRunExecution.value) return denyUnauthorizedAction();
+  const executionTaskId = executionTaskIdForScenarioRow(task);
+  if (!executionTaskId) return;
+  const sessionGuard = createApiSessionGuard();
+  executionBusy.value = true;
+  executionError.value = '';
+  executionMessage.value = '';
+  try {
+    await cancelExecutionTask(executionTaskId, { reason: '人工暂停场景执行' });
+    const detail = mergeScenarioRowWithExecutionTask(task, await fetchExecutionTask(executionTaskId));
+    sessionGuard.commit(() => {
+      upsertExecutionTask(detail);
+      executionMessage.value = `${task.scenarioName || task.name} 已暂停。`;
+    });
+  } catch (error) {
+    if (sessionGuard.shouldIgnore(error)) return;
+    executionError.value = error.message || '暂停场景失败。';
+  } finally {
+    sessionGuard.commit(() => {
+      executionBusy.value = false;
+    });
+  }
+}
+
 async function refreshExecutionLogs() {
   if (!selectedExecutionTask.value) {
     return;
   }
   const sessionGuard = createApiSessionGuard();
-  const taskId = selectedExecutionTask.value.id;
+  const taskId = executionTaskIdForScenarioRow(selectedExecutionTask.value);
+  if (!taskId) {
+    executionMessage.value = '该场景尚未执行，暂无实时日志。';
+    return;
+  }
   executionBusy.value = true;
   executionError.value = '';
   try {
@@ -1977,13 +2622,17 @@ async function cancelSelectedExecutionTask() {
   if (!selectedExecutionTask.value) {
     return;
   }
+  const taskId = executionTaskIdForScenarioRow(selectedExecutionTask.value);
+  if (!taskId) {
+    executionMessage.value = '该场景尚未执行，无需暂停。';
+    return;
+  }
   const sessionGuard = createApiSessionGuard();
-  const taskId = selectedExecutionTask.value.id;
   executionBusy.value = true;
   executionError.value = '';
   try {
     await cancelExecutionTask(taskId, { reason: '人工取消' });
-    const detail = await fetchExecutionTask(taskId);
+    const detail = mergeScenarioRowWithExecutionTask(selectedExecutionTask.value, await fetchExecutionTask(taskId));
     sessionGuard.commit(() => {
       upsertExecutionTask(detail);
       executionMessage.value = `${detail.name} 已取消。`;
@@ -2003,6 +2652,10 @@ async function rerunSelectedExecutionTask() {
   if (!selectedExecutionTask.value) {
     return;
   }
+  if (selectedExecutionTask.value.sourceType === 'scenario') {
+    await runExecutionScenario(selectedExecutionTask.value);
+    return;
+  }
   const sessionGuard = createApiSessionGuard();
   const selectedTask = { ...selectedExecutionTask.value };
   executionBusy.value = true;
@@ -2010,7 +2663,7 @@ async function rerunSelectedExecutionTask() {
   try {
     const task = await rerunExecutionTask(selectedTask.id, {
       envId: selectedTask.envId,
-      executor: selectedTask.executor
+      executor: executionExecutorName(selectedTask)
     });
     sessionGuard.commit(() => {
       upsertExecutionTask(task);
@@ -2034,7 +2687,11 @@ async function analyzeSelectedExecutionFailure() {
     return;
   }
   const sessionGuard = createApiSessionGuard();
-  const executionTaskId = selectedExecutionTask.value.id;
+  const executionTaskId = executionTaskIdForScenarioRow(selectedExecutionTask.value);
+  if (!executionTaskId) {
+    executionMessage.value = '该场景尚未执行，暂无失败分析入口。';
+    return;
+  }
   const failedStepId = failedExecutionStep.value?.id || '';
   executionBusy.value = true;
   executionError.value = '';
@@ -3623,6 +4280,14 @@ function resetManualAuthProfileSelection() {
   }
 }
 
+function resetAiAuthProfileSelection() {
+  const stillAvailable = aiRecordingAuthProfileOptions.value
+    .some((profile) => profile.id === aiForm.value.authProfileId);
+  if (!stillAvailable) {
+    aiForm.value.authProfileId = '';
+  }
+}
+
 function closeManualModal() {
   if (!recordingBusy.value) {
     showManualModal.value = false;
@@ -3646,6 +4311,7 @@ function formatImportFileSize(size = 0) {
 
 function resetImportFileSelection() {
   selectedImportFile.value = null;
+  importForm.value.sourceFileName = '';
   if (importFileInput.value) {
     importFileInput.value.value = '';
   }
@@ -3673,6 +4339,7 @@ async function handleImportScriptFile(event) {
     const content = await file.text();
     if (!isApiSessionCurrent(sessionGeneration)) return;
     importForm.value.rawRecordingDraft = content;
+    importForm.value.sourceFileName = file.name;
     selectedImportFile.value = {
       name: file.name,
       format,
@@ -3708,6 +4375,53 @@ function cleanYamlValue(value = '') {
   return trimmed;
 }
 
+const aiYamlListFields = new Set(['allowScope', 'deniedActions']);
+
+function normalizeAiScalarValue(value) {
+  if (Array.isArray(value)) {
+    return value.filter((item) => item !== null && item !== undefined).join('\n').trim();
+  }
+  return value === null || value === undefined ? '' : String(value).trim();
+}
+
+function normalizeAiListValue(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeAiScalarValue(item)).filter(Boolean);
+  }
+  return normalizeAiScalarValue(value).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+}
+
+function validateAiApiEndpointInput(endpoint, startUrl) {
+  const apiEndpoint = normalizeAiScalarValue(endpoint);
+  if (!apiEndpoint) {
+    return '';
+  }
+  let parsed;
+  try {
+    parsed = new URL(apiEndpoint);
+  } catch (error) {
+    return 'AI API 地址格式不正确，请填写模型服务接口地址。';
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    return 'AI API 地址格式不正确，请填写 http 或 https 接口地址。';
+  }
+  if (parsed.hash || /\/#\//.test(apiEndpoint)) {
+    return 'AI API 地址不能填写被测页面地址，请填写模型服务接口地址。';
+  }
+  const targetUrl = normalizeAiScalarValue(startUrl);
+  if (targetUrl) {
+    try {
+      const target = new URL(targetUrl);
+      if (target.host === parsed.host && target.hash) {
+        return 'AI API 地址不能填写被测页面地址，请填写模型服务接口地址。';
+      }
+    } catch (error) {
+      return '';
+    }
+  }
+  return '';
+}
+
 function parseAiNaturalLanguageYaml(content = '') {
   const result = {};
   let currentListKey = '';
@@ -3735,8 +4449,8 @@ function parseAiNaturalLanguageYaml(content = '') {
     const key = keyMatch[1];
     const value = keyMatch[2];
     if (value === '') {
-      result[key] = [];
-      currentListKey = key;
+      result[key] = aiYamlListFields.has(key) ? [] : '';
+      currentListKey = aiYamlListFields.has(key) ? key : '';
       return;
     }
 
@@ -3769,10 +4483,10 @@ function applyAiNaturalLanguageYaml(content = aiForm.value.naturalLanguageScript
     aiForm.value.executionMode = parsed.executionMode;
   }
   if (parsed.aiApiEndpoint) {
-    aiForm.value.aiApiEndpoint = parsed.aiApiEndpoint;
+    aiForm.value.aiApiEndpoint = normalizeAiScalarValue(parsed.aiApiEndpoint);
   }
-  if (parsed.aiApiToken) {
-    aiForm.value.aiApiToken = parsed.aiApiToken;
+  if (Object.prototype.hasOwnProperty.call(parsed, 'aiApiToken')) {
+    aiForm.value.aiApiToken = normalizeAiScalarValue(parsed.aiApiToken);
   }
   if (parsed.accountStrategy) {
     aiForm.value.accountStrategy = parsed.accountStrategy;
@@ -4019,6 +4733,7 @@ async function submitImportRecording() {
     if (!sessionGuard.commit(() => {
       applySessionUpdate(session);
       showImportModal.value = false;
+      resetImportFileSelection();
     })) return;
     await loadRecordingCenter();
     sessionGuard.commit(() => {
@@ -4040,16 +4755,23 @@ async function submitAiRecording() {
   const sessionGuard = createApiSessionGuard();
   recordingBusy.value = true;
   recordingError.value = '';
+  const aiEndpointError = validateAiApiEndpointInput(aiForm.value.aiApiEndpoint, aiForm.value.startUrl);
+  if (aiEndpointError) {
+    recordingError.value = aiEndpointError;
+    recordingBusy.value = false;
+    return;
+  }
   try {
     const task = await runAiRecordingMvpFlow({
       ...aiForm.value,
-      allowScope: splitLines(aiForm.value.allowScope),
-      deniedActions: splitLines(aiForm.value.deniedActions),
+      authProfileId: normalizeAiScalarValue(aiForm.value.authProfileId),
+      allowScope: normalizeAiListValue(aiForm.value.allowScope),
+      deniedActions: normalizeAiListValue(aiForm.value.deniedActions),
       naturalLanguageScript: aiForm.value.naturalLanguageScript || aiForm.value.businessGoal,
-      naturalLanguageScriptYaml: aiForm.value.naturalLanguageScriptYaml,
-      executionMode: aiForm.value.executionMode,
-      aiApiEndpoint: aiForm.value.aiApiEndpoint,
-      aiApiToken: aiForm.value.aiApiToken,
+      naturalLanguageScriptYaml: normalizeAiScalarValue(aiForm.value.naturalLanguageScriptYaml),
+      executionMode: normalizeAiScalarValue(aiForm.value.executionMode),
+      aiApiEndpoint: normalizeAiScalarValue(aiForm.value.aiApiEndpoint),
+      aiApiToken: normalizeAiScalarValue(aiForm.value.aiApiToken),
       minConfidence: Number(aiForm.value.minConfidence) || 85
     });
     if (!sessionGuard.commit(() => {
@@ -5924,8 +6646,9 @@ onBeforeUnmount(() => {
                         type="button"
                         @click="openRecordingDsl(recording)"
                       >
-                        {{ recording.dslScriptId }}
+                        {{ recordingArtifactLabel(recording) }}
                       </button>
+                      <span v-else-if="recording.sourceFileName">{{ recording.sourceFileName }}</span>
                       <span v-else>待生成</span>
                     </td>
                     <td>
@@ -6974,13 +7697,13 @@ onBeforeUnmount(() => {
 
             <div class="panel-head">
               <div>
-                <h2>执行任务</h2>
-                <p>{{ activeExecutionTabConfig?.description || '支持即时任务、定时任务和历史回放' }}</p>
+                <h2>执行场景</h2>
+                <p>{{ activeExecutionTabConfig?.description || '从场景编排同步可执行场景，支持查看、执行和暂停' }}</p>
               </div>
               <div class="toolbar">
                 <div class="search">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                  <input v-model.trim="executionSearch" placeholder="搜索任务、场景、执行人">
+                  <input v-model.trim="executionSearch" placeholder="搜索场景、环境、执行人">
                 </div>
                 <button class="btn primary" type="button" :disabled="executionBusy || !canRunExecution" @click="openExecutionCreateDrawer">新建任务</button>
                 <button class="btn" type="button" :disabled="executionBusy" @click="loadExecutionCenter">刷新</button>
@@ -7010,7 +7733,7 @@ onBeforeUnmount(() => {
               </select>
               <select v-model="executionFilters.executor" class="compact-select" aria-label="执行人筛选">
                 <option value="all">全部执行人</option>
-                <option v-for="item in executionCenter.executorOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                <option v-for="item in executionExecutorOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
             </div>
 
@@ -7021,12 +7744,12 @@ onBeforeUnmount(() => {
                 <table class="execution-task-table">
                   <thead>
                     <tr>
-                      <th>任务名称</th>
-                      <th>场景</th>
+                      <th>场景名称</th>
+                      <th>流程说明</th>
                       <th>环境</th>
                       <th>执行人</th>
                       <th>状态</th>
-                      <th>开始时间</th>
+                      <th>最近运行</th>
                       <th>操作</th>
                     </tr>
                   </thead>
@@ -7040,18 +7763,37 @@ onBeforeUnmount(() => {
                         <button class="table-title" type="button" @click="selectExecutionTask(task)">
                           {{ task.name }}
                         </button>
-                        <small>{{ task.id }}</small>
+                        <small>{{ task.scenarioId || task.id }}</small>
                       </td>
-                      <td>{{ task.scenarioName }}</td>
+                      <td>
+                        <span>{{ task.totalSteps || 0 }} 节点</span>
+                        <small>{{ task.scenarioDescription || task.scenarioName }}</small>
+                      </td>
                       <td>{{ task.environmentName }}</td>
-                      <td>{{ task.executor }}</td>
+                      <td>{{ executionExecutorName(task) }}</td>
                       <td><span class="status" :class="task.statusTone">{{ task.statusLabel }}</span></td>
                       <td>{{ task.startTime }}</td>
-                      <td><button class="link" type="button" @click="selectExecutionTask(task)">查看</button></td>
+                      <td>
+                        <div class="table-actions execution-row-actions">
+                          <button class="link" type="button" @click="selectExecutionTask(task)">查看</button>
+                          <button
+                            class="link"
+                            type="button"
+                            :disabled="executionBusy || !canRunExecution"
+                            @click="runExecutionScenario(task)"
+                          >执行</button>
+                          <button
+                            class="link"
+                            type="button"
+                            :disabled="executionBusy || !canRunExecution || !task.canPauseScenario"
+                            @click="pauseExecutionScenario(task)"
+                          >暂停</button>
+                        </div>
+                      </td>
                     </tr>
                   </tbody>
                 </table>
-                <div v-if="!filteredExecutionTasks.length" class="empty-state">暂无匹配的执行任务。</div>
+                <div v-if="!filteredExecutionTasks.length" class="empty-state">暂无匹配的执行场景。</div>
               </section>
 
               <aside class="execution-detail-panel">
@@ -7059,7 +7801,7 @@ onBeforeUnmount(() => {
                   <div class="panel-head compact">
                     <div>
                       <h2>{{ selectedExecutionTask.name }}</h2>
-                      <p>{{ selectedExecutionTask.scenarioName }} / {{ selectedExecutionTask.environmentName }} / {{ selectedExecutionTask.executor }}</p>
+                      <p>{{ selectedExecutionTask.scenarioName }} / {{ selectedExecutionTask.environmentName }} / {{ executionExecutorName(selectedExecutionTask) }}</p>
                     </div>
                     <span class="status" :class="selectedExecutionTask.statusTone">{{ selectedExecutionTask.statusLabel }}</span>
                   </div>
@@ -7141,6 +7883,167 @@ onBeforeUnmount(() => {
                 <div v-else class="empty-state">选择左侧任务后查看执行详情。</div>
               </aside>
             </div>
+
+            <div v-if="executionDetailDrawerOpen && selectedExecutionTask" class="execution-detail-drawer" @click.self="closeExecutionDetailDrawer">
+              <section class="execution-detail-drawer-panel">
+                <div class="panel-head compact execution-detail-drawer-head">
+                  <div>
+                    <span class="drawer-eyebrow">执行任务详情</span>
+                    <h2>{{ selectedExecutionTask.name }}</h2>
+                    <p>{{ selectedExecutionTask.scenarioName || selectedExecutionTask.scenarioDescription || '暂无场景说明' }}</p>
+                  </div>
+                  <div class="execution-detail-drawer-head-actions">
+                    <span class="status" :class="selectedExecutionTask.statusTone">{{ selectedExecutionTask.statusLabel }}</span>
+                    <button class="icon-btn" title="关闭" type="button" @click="closeExecutionDetailDrawer">×</button>
+                  </div>
+                </div>
+
+                <div class="execution-detail-drawer-body">
+                  <section class="execution-detail-section">
+                    <div class="execution-section-title">
+                      <h3>基础信息</h3>
+                      <span>{{ executionTaskIdForScenarioRow(selectedExecutionTask) || selectedExecutionTask.id }}</span>
+                    </div>
+                    <div class="execution-detail-summary-grid">
+                      <div class="kv"><span>场景名称</span><b>{{ selectedExecutionTask.scenarioName || selectedExecutionTask.name }}</b></div>
+                      <div class="kv"><span>场景 ID</span><b>{{ selectedExecutionTask.scenarioId || '-' }}</b></div>
+                      <div class="kv"><span>执行任务 ID</span><b>{{ executionTaskIdForScenarioRow(selectedExecutionTask) || selectedExecutionTask.id }}</b></div>
+                      <div class="kv"><span>被测应用</span><b>{{ selectedExecutionTask.appName || selectedExecutionTask.appId || '-' }}</b></div>
+                      <div class="kv"><span>执行环境</span><b>{{ selectedExecutionTask.environmentName || selectedExecutionTask.envId || '-' }}</b></div>
+                      <div class="kv"><span>执行人</span><b>{{ executionExecutorName(selectedExecutionTask) }}</b></div>
+                      <div class="kv"><span>触发类型</span><b>{{ selectedExecutionTask.taskType === 'scheduled' ? '定时触发' : selectedExecutionTask.sourceType === 'scenario' ? '场景触发' : '手动触发' }}</b></div>
+                      <div class="kv"><span>浏览器</span><b>{{ selectedExecutionTask.browser || 'chromium' }}</b></div>
+                      <div class="kv"><span>开始时间</span><b>{{ selectedExecutionTask.startTime || '-' }}</b></div>
+                      <div class="kv"><span>结束时间</span><b>{{ selectedExecutionTask.endTime || '-' }}</b></div>
+                      <div class="kv"><span>耗时</span><b>{{ selectedExecutionTask.duration || '等待执行' }}</b></div>
+                      <div class="kv"><span>通过率</span><b>{{ selectedExecutionTask.passRate || '-' }}</b></div>
+                    </div>
+                  </section>
+
+                  <section class="execution-detail-section">
+                    <div class="execution-section-title">
+                      <h3>执行进度</h3>
+                      <span>{{ selectedExecutionTask.progress || 0 }}%</span>
+                    </div>
+                    <div class="execution-progress-card">
+                      <div class="kv"><span>当前节点</span><b>{{ selectedExecutionTask.currentStepIndex || 0 }}/{{ executionDetailProgressStats.total }} {{ executionDetailProgressStats.current }}</b></div>
+                      <div class="progress"><div class="progress-fill" :style="{ width: `${selectedExecutionTask.progress || 0}%` }"></div></div>
+                      <div class="execution-progress-meta execution-progress-stats">
+                        <span>总数 {{ executionDetailProgressStats.total }}</span>
+                        <span>通过 {{ executionDetailProgressStats.passed }}</span>
+                        <span>失败 {{ executionDetailProgressStats.failed }}</span>
+                        <span>跳过 {{ executionDetailProgressStats.skipped }}</span>
+                        <span>运行中 {{ executionDetailProgressStats.running }}</span>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section class="execution-detail-section">
+                    <div class="execution-section-title">
+                      <h3>执行产物</h3>
+                      <span>{{ selectedExecutionTask.reportId ? '已生成报告' : '产物跟随执行生成' }}</span>
+                    </div>
+                    <div class="execution-artifact-grid">
+                      <article class="execution-artifact-card">
+                        <strong>最终截图</strong>
+                        <span>{{ selectedExecutionTask.screenshot || '尚未生成' }}</span>
+                        <div class="execution-artifact-preview">
+                          <div v-if="selectedExecutionTask.screenshot" class="execution-browser-screen compact">
+                            <strong>{{ selectedExecutionTask.currentStepName || '执行完成页面' }}</strong>
+                            <span>{{ selectedExecutionTask.failureReason || executionScreenshotLabel }}</span>
+                            <div class="fake-form-row"></div>
+                            <div class="fake-form-row short"></div>
+                          </div>
+                          <em v-else>尚未生成</em>
+                        </div>
+                      </article>
+                      <article class="execution-artifact-card">
+                        <strong>执行视频</strong>
+                        <span>{{ selectedExecutionTask.videoUrl || selectedExecutionTask.videoPath || selectedExecutionTask.video || '尚未生成' }}</span>
+                      </article>
+                      <article class="execution-artifact-card">
+                        <strong>执行日志</strong>
+                        <span>{{ executionLogs.length ? `${executionLogs.length} 条日志` : '尚未生成' }}</span>
+                      </article>
+                      <article class="execution-artifact-card">
+                        <strong>报告</strong>
+                        <span>{{ selectedExecutionTask.reportId || '尚未生成' }}</span>
+                      </article>
+                    </div>
+                  </section>
+
+                  <section class="execution-detail-section">
+                    <div class="execution-section-title">
+                      <h3>节点执行明细</h3>
+                      <span>{{ selectedExecutionTask.steps?.length || 0 }} 条</span>
+                    </div>
+                    <div class="execution-step-list execution-detail-step-list">
+                      <div v-for="step in selectedExecutionTask.steps || []" :key="step.id" class="execution-step-row">
+                        <span class="step-no">{{ step.stepNo }}</span>
+                        <div>
+                          <strong>{{ step.name }}</strong>
+                          <small>{{ step.action }}</small>
+                          <em v-if="step.errorMessage">{{ step.errorMessage }}</em>
+                        </div>
+                        <span class="status" :class="step.statusTone">{{ step.status }}</span>
+                        <span>{{ step.duration }}</span>
+                      </div>
+                      <div v-if="!selectedExecutionTask.steps?.length" class="empty-state">暂无节点明细</div>
+                    </div>
+                  </section>
+
+                  <section class="execution-detail-section">
+                    <div class="execution-section-title">
+                      <h3>实时日志</h3>
+                      <span>{{ executionLogs.length ? '可刷新' : '暂无日志' }}</span>
+                    </div>
+                    <div class="execution-log-box">
+                      <div v-for="log in executionLogs" :key="`${log.timestamp}-${log.message}`" :class="log.level">
+                        <span>{{ log.timestamp }}</span>
+                        <strong>{{ log.level }}</strong>
+                        <p>{{ log.message }}</p>
+                      </div>
+                      <div v-if="!executionLogs.length" class="empty-state">暂无日志</div>
+                    </div>
+                  </section>
+
+                  <section v-if="healingAnalysis" class="execution-healing-card">
+                    <div class="panel-head compact">
+                      <div>
+                        <h3>失败分析</h3>
+                        <p>{{ healingAnalysis.failureSummary }}</p>
+                      </div>
+                      <span class="status warn">{{ healingAnalysis.healingRecordId }}</span>
+                    </div>
+                    <ul>
+                      <li v-for="item in healingAnalysis.suggestions" :key="item">{{ item }}</li>
+                    </ul>
+                  </section>
+                </div>
+
+                <div class="execution-detail-drawer-footer">
+                  <button class="btn" type="button" :disabled="executionBusy" @click="refreshExecutionLogs">刷新日志</button>
+                  <button
+                    class="btn"
+                    type="button"
+                    :disabled="executionBusy || !canRunExecution || selectedExecutionTask.status !== 'running'"
+                    @click="cancelSelectedExecutionTask"
+                  >暂停执行</button>
+                  <button
+                    class="btn"
+                    type="button"
+                    :disabled="executionBusy || !canRunExecution"
+                    @click="rerunSelectedExecutionTask"
+                  >重新执行</button>
+                  <button
+                    class="btn primary"
+                    type="button"
+                    :disabled="executionBusy || !canRunExecution || selectedExecutionTask.status !== 'failed'"
+                    @click="analyzeSelectedExecutionFailure"
+                  >失败分析</button>
+                </div>
+              </section>
+            </div>
           </section>
 
           <div v-if="executionDrawerOpen && canRunExecution" class="execution-task-drawer">
@@ -7183,7 +8086,7 @@ onBeforeUnmount(() => {
                 <label class="field">
                   <span>执行人</span>
                   <select v-model="executionTaskDraft.executor">
-                    <option v-for="item in executionCenter.executorOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                    <option v-for="item in executionExecutorOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
                   </select>
                 </label>
                 <label class="field">
@@ -7424,40 +8327,15 @@ onBeforeUnmount(() => {
 
         <section v-else-if="activePage === 'report'" class="report-center-page">
           <div v-if="reportCenter.fromFallback" class="notice warn">报告服务暂未连接，当前显示本地种子数据。</div>
+          <div v-if="reportList.fromFallback" class="notice warn">报告列表服务暂未连接，当前显示本地种子数据。</div>
           <div v-if="reportError" class="notice bad">{{ reportError }}</div>
           <div v-if="reportMessage" class="notice">{{ reportMessage }}</div>
 
-          <div class="report-kpi-grid">
-            <article
-              v-for="metric in reportCenter.metrics"
-              :key="metric.label"
-              class="metric"
-              :class="metric.tone"
-            >
-              <span>{{ metric.label }}</span>
-              <strong>{{ metric.value }}</strong>
-              <small>{{ metric.detail }}</small>
-            </article>
-          </div>
-
-          <section class="panel report-shell">
-            <div class="report-tabs">
-              <button
-                v-for="tab in reportCenter.tabs"
-                :key="tab.key"
-                class="tab-btn"
-                :class="{ active: activeReportTab === tab.key }"
-                type="button"
-                @click="switchReportTab(tab.key)"
-              >
-                {{ tab.label }}
-              </button>
-            </div>
-
+          <section v-if="reportViewMode === 'list'" class="panel report-shell report-list-shell">
             <div class="panel-head">
               <div>
-                <h2>{{ activeReportTabConfig?.label || '报告中心' }}</h2>
-                <p>{{ activeReportTabConfig?.description || '按应用、环境、场景和状态筛选质量趋势。' }}</p>
+                <h2>报告中心</h2>
+                <p>展示执行中心已生成的场景报告，点击查看报告进入 Allure 风格测试套件。</p>
               </div>
               <div class="toolbar">
                 <button class="btn" type="button" :disabled="reportBusy" @click="refreshReportCenter">刷新</button>
@@ -7469,240 +8347,250 @@ onBeforeUnmount(() => {
               <label>
                 <span>日期范围</span>
                 <select v-model="reportFilters.dateRange" @change="refreshReportCenter">
-                  <option
-                    v-for="item in reportCenter.filterOptions?.dateRangeOptions || []"
-                    :key="item.value"
-                    :value="item.value"
-                  >
-                    {{ item.label }}
-                  </option>
+                  <option v-for="item in reportFilterOptions.dateRangeOptions || []" :key="item.value" :value="item.value">{{ item.label }}</option>
                 </select>
               </label>
               <label>
                 <span>应用</span>
                 <select v-model="reportFilters.appId" @change="refreshReportCenter">
-                  <option
-                    v-for="item in reportCenter.filterOptions?.appOptions || []"
-                    :key="item.value"
-                    :value="item.value"
-                  >
-                    {{ item.label }}
-                  </option>
+                  <option v-for="item in reportFilterOptions.appOptions || []" :key="item.value" :value="item.value">{{ item.label }}</option>
                 </select>
               </label>
               <label>
                 <span>环境</span>
                 <select v-model="reportFilters.envId" @change="refreshReportCenter">
-                  <option
-                    v-for="item in reportCenter.filterOptions?.envOptions || []"
-                    :key="item.value"
-                    :value="item.value"
-                  >
-                    {{ item.label }}
-                  </option>
+                  <option v-for="item in reportFilterOptions.envOptions || []" :key="item.value" :value="item.value">{{ item.label }}</option>
                 </select>
               </label>
               <label>
                 <span>场景</span>
                 <select v-model="reportFilters.scenarioId" @change="refreshReportCenter">
-                  <option
-                    v-for="item in reportCenter.filterOptions?.scenarioOptions || []"
-                    :key="item.value"
-                    :value="item.value"
-                  >
-                    {{ item.label }}
-                  </option>
+                  <option v-for="item in reportFilterOptions.scenarioOptions || []" :key="item.value" :value="item.value">{{ item.label }}</option>
                 </select>
               </label>
               <label>
                 <span>状态</span>
                 <select v-model="reportFilters.status" @change="refreshReportCenter">
-                  <option
-                    v-for="item in reportCenter.filterOptions?.statusOptions || []"
-                    :key="item.value"
-                    :value="item.value"
-                  >
-                    {{ item.label }}
-                  </option>
+                  <option v-for="item in reportFilterOptions.statusOptions || []" :key="item.value" :value="item.value">{{ item.label }}</option>
                 </select>
               </label>
             </div>
 
             <div v-if="reportBusy" class="notice">正在处理报告中心请求...</div>
-
-            <div v-if="activeReportTab === 'overview'" class="report-chart-grid">
-              <section class="report-result-distribution">
-                <div class="report-panel-title">
-                  <strong>执行结果分布</strong>
-                  <span>{{ reportCenter.dateRangeLabel }}</span>
-                </div>
-                <div class="report-distribution-layout">
-                  <div class="donut" :style="reportDonutStyle"><span>{{ reportCenter.passRate }}%</span></div>
-                  <div class="legend">
-                    <div
-                      v-for="item in reportCenter.resultDistribution"
-                      :key="item.label"
-                      class="legend-row"
-                    >
-                      <span><i class="swatch" :style="{ background: item.color }"></i>{{ item.label }}</span>
-                      <strong>{{ item.value }} / {{ item.percentage }}%</strong>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section class="report-trend-chart">
-                <div class="report-panel-title">
-                  <strong>每日执行趋势</strong>
-                  <span>{{ reportTrends.summary }}</span>
-                </div>
-                <div class="report-trend-bars">
-                  <div v-for="point in reportTrendPoints" :key="point.date" class="report-trend-point">
-                    <div class="report-trend-column" :style="{ height: point.totalHeight }">
-                      <i class="passed" :style="{ height: point.passedHeight }"></i>
-                      <i class="failed" :style="{ height: point.failedHeight }"></i>
-                    </div>
-                    <strong>{{ point.passRate }}%</strong>
-                    <span>{{ point.date }}</span>
-                  </div>
-                </div>
-              </section>
-
-              <section class="report-failure-top5">
-                <div class="report-panel-title">
-                  <strong>失败用例 TOP5</strong>
-                  <span>共 {{ reportFailures.totalFailures || 0 }} 条失败</span>
-                </div>
-                <div class="report-failure-list">
-                  <article v-for="item in reportFailureItems" :key="item.id" class="report-failure-row">
-                    <div>
-                      <strong>{{ item.name }}</strong>
-                      <small>{{ item.failureTypeLabel }} / {{ item.scenarioName }} / {{ item.envName }}</small>
-                      <p>{{ item.impact }}</p>
-                    </div>
-                    <div class="report-failure-meter">
-                      <span>{{ item.count }}</span>
-                      <div><i :style="{ width: (item.percentage || 0) + '%' }"></i></div>
-                    </div>
-                    <button class="link" type="button" @click="openFailureExecutionTask(item)">查看执行</button>
-                  </article>
-                </div>
-              </section>
-
-              <section class="report-environment-distribution">
-                <div class="report-panel-title">
-                  <strong>执行环境分布</strong>
-                  <span>{{ reportCenter.totalTasks }} 个任务</span>
-                </div>
-                <div class="report-distribution-layout compact">
-                  <div class="donut" :style="reportEnvironmentDonutStyle"><span>{{ reportCenter.totalTasks }}</span></div>
-                  <div class="legend">
-                    <div
-                      v-for="item in reportCenter.environmentDistribution"
-                      :key="item.label"
-                      class="legend-row"
-                    >
-                      <span><i class="swatch" :style="{ background: item.color }"></i>{{ item.label }}</span>
-                      <strong>{{ item.value }} / {{ item.percentage }}%</strong>
-                    </div>
-                  </div>
-                </div>
-              </section>
+            <div class="report-list-table-wrap">
+              <table class="report-list-table">
+                <thead>
+                  <tr>
+                    <th>场景名称</th>
+                    <th>执行中心场景内容</th>
+                    <th>环境</th>
+                    <th>执行人</th>
+                    <th>状态</th>
+                    <th>操作栏</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in reportListItems" :key="row.reportId || row.executionTaskId">
+                    <td>
+                      <strong>{{ row.scenarioName }}</strong>
+                      <small>{{ row.reportId || row.executionTaskId }}</small>
+                    </td>
+                    <td>{{ row.scenarioContent }}</td>
+                    <td>{{ row.environmentName || row.envId }}</td>
+                    <td>{{ row.executor || '-' }}</td>
+                    <td><span class="allure-test-status" :class="reportListStatusTone(row)">{{ reportListStatusLabel(row) }}</span></td>
+                    <td><button class="link" type="button" :disabled="reportBusy || !row.reportId" @click="openReportDetail(row)">{{ row.operationLabel || '查看报告' }}</button></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-if="!reportListItems.length" class="empty-state">暂无执行中心生成的场景报告。</div>
             </div>
+          </section>
 
-            <div v-else-if="activeReportTab === 'trend'" class="report-chart-grid">
-              <section class="report-trend-chart">
-                <div class="report-panel-title">
-                  <strong>趋势分析</strong>
-                  <span>最高执行量 {{ reportMaxTrendTotal }}</span>
+          <template v-else>
+            <div class="allure-report-page">
+              <section class="allure-report-header">
+                <div>
+                  <span>{{ selectedReportDetail?.scenarioName || 'AI TestPilot' }}</span>
+                  <h1>Allure Report</h1>
+                  <p>{{ selectedReportDetail?.scenarioContent || '执行中心场景报告' }}</p>
                 </div>
-                <div class="report-trend-bars large">
-                  <div v-for="point in reportTrendPoints" :key="point.date" class="report-trend-point">
-                    <div class="report-trend-column" :style="{ height: point.totalHeight }">
-                      <i class="passed" :style="{ height: point.passedHeight }"></i>
-                      <i class="failed" :style="{ height: point.failedHeight }"></i>
-                    </div>
-                    <strong>{{ point.total }} 条</strong>
-                    <span>{{ point.date }} / {{ point.passRate }}%</span>
-                  </div>
+                <div class="allure-report-header-actions">
+                  <strong>{{ selectedReportDetail?.passRate || reportListPassRate + '%' }}</strong>
+                  <span>{{ selectedReportDetail?.statusLabel || 'Pass Rate' }}</span>
+                  <button class="btn" type="button" @click="backToReportList">返回列表</button>
                 </div>
               </section>
 
-              <section class="report-environment-distribution">
-                <div class="report-panel-title">
-                  <strong>环境联动</strong>
-                  <span>筛选后分布</span>
-                </div>
-                <div class="legend">
-                  <div
-                    v-for="item in reportCenter.environmentDistribution"
-                    :key="item.label"
-                    class="report-env-row"
-                  >
-                    <span><i class="swatch" :style="{ background: item.color }"></i>{{ item.label }}</span>
-                    <div><i :style="{ width: (item.percentage || 0) + '%' }"></i></div>
-                    <strong>{{ item.value }}</strong>
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            <div v-else class="report-chart-grid">
-              <section class="report-quality-board">
-                <div class="report-panel-title">
-                  <strong>质量看板</strong>
-                  <span>核心业务场景健康度</span>
-                </div>
-                <div class="report-quality-list">
-                  <article v-for="item in reportQualityScenarios" :key="item.id" class="report-quality-row">
-                    <div>
-                      <strong>{{ item.name }}</strong>
-                      <small>{{ item.owner }} / {{ item.lastRunTime }}</small>
-                    </div>
-                    <div class="report-quality-score">
-                      <span>{{ item.healthScore }}</span>
-                      <div><i :style="{ width: (item.healthScore || 0) + '%' }"></i></div>
-                    </div>
-                    <span class="status" :class="item.statusTone">{{ item.status }}</span>
-                    <em>{{ item.passRate }}% / 失败 {{ item.failedCount }}</em>
-                  </article>
-                </div>
-              </section>
-
-              <section class="report-failure-top5">
-                <div class="report-panel-title">
-                  <strong>风险失败项</strong>
-                  <span>{{ reportFailures.topFailureType }}</span>
-                </div>
-                <div class="report-failure-list">
-                  <article v-for="item in reportFailureItems" :key="item.id" class="report-failure-row">
-                    <div>
-                      <strong>{{ item.name }}</strong>
-                      <small>{{ item.failureTypeLabel }} / {{ item.executionTaskId }}</small>
-                    </div>
-                    <span class="status" :class="item.statusTone">{{ item.count }} 次</span>
-                    <button class="link" type="button" @click="openFailureExecutionTask(item)">定位任务</button>
-                  </article>
-                </div>
-              </section>
-            </div>
-
-            <section class="report-export-actions">
-              <div>
-                <strong>导出报告</strong>
-                <span>支持日报、PDF、Excel、HTML 和图片快照。</span>
+              <div class="allure-status-strip">
+                <article v-for="card in allureStatusCards" :key="card.key" :class="['allure-status-card', card.tone]">
+                  <span>{{ card.label }}</span>
+                  <strong>{{ card.value }}</strong>
+                  <small>{{ card.detail }} / {{ card.percentage }}</small>
+                </article>
               </div>
-              <div class="toolbar">
-                <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('pdf')">PDF</button>
-                <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('excel')">Excel</button>
-                <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('html')">HTML</button>
-                <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('image')">图片</button>
+            </div>
+
+            <section class="allure-testcase-table report-allure-detail">
+              <div class="report-panel-title">
+                <strong>Suites</strong>
+                <span>{{ allureTestCaseRows.length }} 条执行明细</span>
               </div>
-              <p v-if="reportExportResult">
-                {{ reportExportResult.exportId }} / {{ reportExportResult.format }} / {{ reportExportResult.status }}
-                <span>{{ reportExportResult.downloadUrl }}</span>
-              </p>
+              <div class="allure-suite-view">
+                <aside class="allure-suite-tree">
+                  <div class="allure-suite-toolbar">
+                    <input v-model.trim="allureSuiteSearch" placeholder="搜索测试套、脚本节点、case" type="search">
+                    <span>order</span>
+                    <button class="icon-btn" type="button" title="刷新报告" @click="refreshSelectedReportDetail">↻</button>
+                  </div>
+                  <div v-for="suite in allureSuiteTree" :key="suite.id" class="allure-suite-group">
+                    <div class="allure-suite-node root">
+                      <span class="allure-tree-toggle">⌄</span>
+                      <strong>{{ suite.name }}</strong>
+                      <div class="allure-suite-counts">
+                        <i class="failed">{{ suite.counts.failed }}</i>
+                        <i class="passed">{{ suite.counts.passed }}</i>
+                        <i class="broken">{{ suite.counts.broken }}</i>
+                        <i class="skipped">{{ suite.counts.skipped }}</i>
+                      </div>
+                    </div>
+                    <div v-for="group in suite.groups" :key="group.id" class="allure-suite-branch">
+                      <div class="allure-suite-node branch">
+                        <span class="allure-tree-toggle">⌄</span>
+                        <span class="allure-folder-icon">▣</span>
+                        <strong>{{ group.name }}</strong>
+                        <small>{{ group.subtitle }}</small>
+                        <div class="allure-suite-counts">
+                          <i class="failed">{{ group.counts.failed }}</i>
+                          <i class="passed">{{ group.counts.passed }}</i>
+                          <i class="broken">{{ group.counts.broken }}</i>
+                          <i class="skipped">{{ group.counts.skipped }}</i>
+                        </div>
+                      </div>
+                      <div
+                        v-for="row in group.cases"
+                        :key="row.id"
+                        class="allure-suite-case"
+                        :class="{ active: selectedAllureSuiteCase?.id === row.id }"
+                        role="button"
+                        tabindex="0"
+                        @click="selectAllureSuiteCase(row)"
+                        @keyup.enter="selectAllureSuiteCase(row)"
+                        @keyup.space.prevent="selectAllureSuiteCase(row)"
+                      >
+                        <span class="allure-case-status-dot" :class="row.tone"></span>
+                        <strong>{{ row.name }}</strong>
+                        <small>{{ row.reason }}</small>
+                        <em>{{ row.duration }}</em>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="!filteredAllureTestCaseRows.length" class="empty-state">暂无匹配的测试套数据。</div>
+                </aside>
+
+                <aside class="allure-suite-detail">
+                  <template v-if="selectedAllureSuiteCase">
+                    <div class="allure-suite-detail-title">
+                      <div>
+                        <small>{{ selectedAllureSuiteCase.fullName }}</small>
+                        <h3>
+                          <span class="allure-case-status-dot" :class="selectedAllureSuiteCase.tone"></span>
+                          <span class="allure-test-status" :class="selectedAllureSuiteCase.tone">{{ selectedAllureSuiteCase.statusText }}</span>
+                          {{ selectedAllureSuiteCase.name }}
+                        </h3>
+                      </div>
+                      <button v-if="selectedAllureSuiteCase.taskId && selectedAllureSuiteCase.taskId !== '-'" class="btn" type="button" @click="openReportExecutionTask(selectedAllureSuiteCase)">查看执行产物</button>
+                    </div>
+                    <div class="allure-suite-tabs">
+                      <button class="tab-btn" :class="{ active: allureSuiteDetailTab === 'overview' }" type="button" @click="allureSuiteDetailTab = 'overview'">Overview</button>
+                      <button class="tab-btn" :class="{ active: allureSuiteDetailTab === 'history' }" type="button" @click="allureSuiteDetailTab = 'history'">History</button>
+                      <button class="tab-btn" :class="{ active: allureSuiteDetailTab === 'retries' }" type="button" @click="allureSuiteDetailTab = 'retries'">Retries</button>
+                    </div>
+                    <div v-if="allureSuiteDetailTab === 'overview'" class="allure-suite-overview">
+                      <label><span>Severity</span><strong>normal</strong></label>
+                      <label><span>Duration</span><strong>{{ selectedAllureSuiteCase.duration }}</strong></label>
+                      <label><span>Execution Task</span><strong>{{ selectedAllureSuiteCase.taskId }}</strong></label>
+                      <label><span>Report ID</span><strong>{{ selectedAllureSuiteCase.reportId || '未生成' }}</strong></label>
+                      <section class="allure-execution-block">
+                        <strong>Execution</strong>
+                        <div class="allure-test-body">
+                          <b>Test body</b>
+                          <div v-for="step in selectedAllureSuiteCase.steps" :key="step.id || step.stepNo" class="allure-step-row">
+                            <span class="allure-case-status-dot" :class="normalizeAllureTone(step.tone, step.status)"></span>
+                            <div>
+                              <strong>{{ step.name }}</strong>
+                              <small>{{ step.action }}</small>
+                              <em v-if="step.errorMessage">{{ step.errorMessage }}</em>
+                            </div>
+                            <i>{{ step.duration || '-' }}</i>
+                          </div>
+                        </div>
+                      </section>
+                      <div class="allure-suite-description">
+                        <strong>描述</strong>
+                        <p>{{ selectedAllureSuiteCase.reason }}</p>
+                      </div>
+                      <div class="allure-suite-params">
+                        <strong>参数</strong>
+                        <div v-for="param in selectedAllureSuiteCaseParameters" :key="param.name">
+                          <span>{{ param.name }}:</span>
+                          <em>{{ param.value }}</em>
+                        </div>
+                      </div>
+                      <div class="allure-attachment-grid">
+                        <strong>Attachments</strong>
+                        <article v-for="attachment in selectedAllureSuiteCase.attachments" :key="attachment.name + attachment.ref" class="allure-attachment-card" :class="attachment.type">
+                          <div>
+                            <strong>{{ attachment.name }}</strong>
+                            <span>{{ attachment.ref || attachment.url || attachment.type }}</span>
+                          </div>
+                          <button v-if="attachment.type === 'image' && canPreviewReportAttachment(attachment)" class="allure-attachment-image" type="button" @click="openReportAttachmentPreview(attachment)">
+                            <img :src="reportAttachmentImageSrc(attachment)" :alt="attachment.name">
+                          </button>
+                          <div v-else-if="attachment.type === 'image'" class="allure-attachment-empty">{{ attachment.ref || '暂无截图文件' }}</div>
+                          <video v-else-if="attachment.type === 'video' && attachment.url" controls :src="attachment.url"></video>
+                          <pre v-else>{{ attachment.content || '暂无内容' }}</pre>
+                        </article>
+                      </div>
+                    </div>
+                    <div v-else-if="allureSuiteDetailTab === 'history'" class="allure-suite-history">
+                      <div v-for="item in selectedAllureSuiteCaseHistory" :key="item.label">
+                        <span>{{ item.label }}</span>
+                        <strong>{{ item.value }}</strong>
+                      </div>
+                    </div>
+                    <div v-else class="allure-suite-history">
+                      <div>
+                        <span>重试策略</span>
+                        <strong>{{ selectedAllureSuiteCase.tone === 'failed' || selectedAllureSuiteCase.tone === 'broken' ? '建议重试 1 次' : '无需重试' }}</strong>
+                      </div>
+                      <div>
+                        <span>最近重试</span>
+                        <strong>{{ selectedAllureSuiteCase.reportId ? '已生成执行报告' : '暂无重试记录' }}</strong>
+                      </div>
+                    </div>
+                  </template>
+                  <div v-else class="empty-state">请选择左侧测试套中的 testcase。</div>
+                </aside>
+              </div>
             </section>
+          </template>
+
+          <section class="report-export-actions">
+            <div>
+              <strong>导出报告</strong>
+              <span>支持日报、PDF、Excel、HTML 和图片快照。</span>
+            </div>
+            <div class="toolbar">
+              <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('pdf')">PDF</button>
+              <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('excel')">Excel</button>
+              <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('html')">HTML</button>
+              <button class="btn" type="button" :disabled="reportBusy || !canExportReport" @click="exportSelectedReport('image')">图片</button>
+            </div>
+            <p v-if="reportExportResult">
+              {{ reportExportResult.exportId }} / {{ reportExportResult.format }} / {{ reportExportResult.status }}
+              <span>{{ reportExportResult.downloadUrl }}</span>
+            </p>
           </section>
         </section>
 
@@ -8533,13 +9421,13 @@ onBeforeUnmount(() => {
         <div class="modal-body grid cols-2">
           <label class="field">
             <span>被测应用</span>
-            <select v-model="aiForm.appId" required>
+            <select v-model="aiForm.appId" required @change="resetAiAuthProfileSelection">
               <option v-for="item in recordingApplicationOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
             </select>
           </label>
           <label class="field">
             <span>执行环境</span>
-            <select v-model="aiForm.envId" required>
+            <select v-model="aiForm.envId" required @change="resetAiAuthProfileSelection">
               <option v-for="item in recordingEnvironmentOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
             </select>
           </label>
@@ -8595,6 +9483,16 @@ onBeforeUnmount(() => {
           <label class="field span-2">
             <span>目标 URL</span>
             <input v-model.trim="aiForm.startUrl" type="url" required>
+          </label>
+          <label class="field span-2">
+            <span>登录前置器</span>
+            <select v-model="aiForm.authProfileId">
+              <option value="">不使用登录态</option>
+              <option v-for="profile in aiRecordingAuthProfileOptions" :key="profile.id" :value="profile.id">
+                {{ profile.name }} · {{ profile.role }} · v{{ profile.version }}
+              </option>
+            </select>
+            <small>{{ aiRecordingAuthProfileOptions.length ? 'AI 录制和执行验证时自动加载所选登录状态。' : '当前应用和环境暂无可用登录态。' }}</small>
           </label>
           <label class="field span-2">
             <span>允许范围</span>

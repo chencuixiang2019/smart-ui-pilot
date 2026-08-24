@@ -2,7 +2,7 @@ const STATUS_LABELS = {
   draft: '待开始',
   recording: '探索中',
   script_review: '待人工确认',
-  converted: '已转 DSL',
+  converted: '已确认',
   failed: '转换失败'
 };
 

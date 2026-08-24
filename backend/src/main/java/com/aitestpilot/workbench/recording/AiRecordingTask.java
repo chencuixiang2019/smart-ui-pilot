@@ -11,6 +11,9 @@ public class AiRecordingTask {
     private String envId;
     private String businessGoal;
     private String startUrl;
+    private String authProfileId;
+    private String authProfileName;
+    private int authProfileVersion;
     private String naturalLanguageScript;
     private String naturalLanguageScriptYaml;
     private String executionMode;
@@ -90,6 +93,30 @@ public class AiRecordingTask {
 
     public void setStartUrl(String startUrl) {
         this.startUrl = startUrl;
+    }
+
+    public String getAuthProfileId() {
+        return authProfileId;
+    }
+
+    public void setAuthProfileId(String authProfileId) {
+        this.authProfileId = authProfileId;
+    }
+
+    public String getAuthProfileName() {
+        return authProfileName;
+    }
+
+    public void setAuthProfileName(String authProfileName) {
+        this.authProfileName = authProfileName;
+    }
+
+    public int getAuthProfileVersion() {
+        return authProfileVersion;
+    }
+
+    public void setAuthProfileVersion(int authProfileVersion) {
+        this.authProfileVersion = authProfileVersion;
     }
 
     public String getNaturalLanguageScript() {

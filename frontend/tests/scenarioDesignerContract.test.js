@@ -51,6 +51,24 @@ test('scenario designer exposes canvas, toolbar, scene actions and run logs', as
   assert.match(source, /removeInitialVariable/);
 });
 
+test('scenario designer allows inline renaming from the active scenario tab and title', async () => {
+  const source = await readFile(sourcePath('components/scenario/ScenarioDesigner.vue'), 'utf8');
+
+  assert.match(source, /const renameDraft = ref\(''\)/);
+  assert.match(source, /const renamingScenario = ref\(false\)/);
+  assert.match(source, /function startScenarioRename\(\)/);
+  assert.match(source, /function confirmScenarioRename\(\)/);
+  assert.match(source, /function cancelScenarioRename\(\)/);
+  assert.match(source, /selectedScenario\.value\.name = nextName/);
+  assert.match(source, /syncScenarioList\(selectedScenario\.value\)/);
+  assert.match(source, /class="scenario-v2-name-editor"/);
+  assert.match(source, /v-model\.trim="renameDraft"/);
+  assert.match(source, /@keydown\.enter\.prevent="confirmScenarioRename"/);
+  assert.match(source, /@keydown\.esc\.prevent="cancelScenarioRename"/);
+  assert.match(source, /@click="startScenarioRename"/);
+  assert.match(source, /title="重命名场景"/);
+});
+
 test('scenario settings bind one usable authentication state to the whole scenario', async () => {
   const source = await readFile(sourcePath('components/scenario/ScenarioDesigner.vue'), 'utf8');
 
@@ -81,6 +99,8 @@ test('scenario run refreshes precondition failure state and logs from the backen
   assert.match(source, /const refreshed = await fetchScenario\(selectedScenario\.value\.id\)/);
   assert.match(source, /applyScenario\(refreshed\)/);
   assert.match(source, /logsOpen\.value = true/);
+  assert.match(source, /result\.runStatus === 'failed'/);
+  assert.doesNotMatch(source, /等待执行中心调度/);
 });
 
 test('scenario center enters the editor through module catalog and module detail', async () => {
@@ -122,6 +142,31 @@ test('scenario center enters the editor through module catalog and module detail
   assert.match(source, /buildImportedScenarioPayload/);
 });
 
+test('scenario module cards delete rows and module detail defaults to the first scenario', async () => {
+  const designer = await readFile(sourcePath('components/scenario/ScenarioDesigner.vue'), 'utf8');
+  const catalog = await readFile(sourcePath('components/scenario/ScenarioModuleCatalog.vue'), 'utf8');
+  const detail = await readFile(sourcePath('components/scenario/ScenarioModuleDetail.vue'), 'utf8');
+  const styles = await readFile(sourcePath('assets/main.css'), 'utf8');
+
+  assert.match(catalog, /defineEmits\(\['open-module', 'open-create', 'delete-scenario'\]\)/);
+  assert.match(catalog, /class="scenario-module-preview-delete"/);
+  assert.match(catalog, /@click\.stop="emit\('delete-scenario', scenario\)"/);
+  assert.match(catalog, /删除场景/);
+  assert.match(designer, /const defaultModuleScenarioId = ref\(''\)/);
+  assert.match(designer, /async function deleteScenarioFromModule\(scenario\)/);
+  assert.match(designer, /@delete-scenario="deleteScenarioFromModule"/);
+  assert.match(designer, /:initial-scenario-id="defaultModuleScenarioId"/);
+  assert.match(detail, /initialScenarioId: \{ type: String, default: '' \}/);
+  assert.match(detail, /const selectedScenarioId = ref\(''\)/);
+  assert.match(detail, /function syncDefaultScenarioSelection\(\)/);
+  assert.match(detail, /selectedScenarioId\.value = props\.initialScenarioId \|\| props\.module\.scenarios\?\.\[0\]\?\.id \|\| ''/);
+  assert.match(detail, /const selectedScenario = computed/);
+  assert.match(detail, /class="scenario-module-scenario-preview"/);
+  assert.match(detail, /@click="emit\('open-scenario', selectedScenario\)"/);
+  assert.match(styles, /\.scenario-module-preview-delete/);
+  assert.match(styles, /\.scenario-module-scenario-preview/);
+});
+
 test('scenario node library contains the six approved draggable node types', async () => {
   const source = await readFile(sourcePath('components/scenario/ScenarioNodeLibrary.vue'), 'utf8');
 
@@ -148,6 +193,22 @@ test('scenario property panel selects eligible recordings and edits every node t
   assert.match(source, /loop/);
   assert.match(source, /script/);
   assert.match(source, /end/);
+});
+
+test('scenario property panel keeps recording candidates visible and switches nodes to another script', async () => {
+  const source = await readFile(sourcePath('components/scenario/ScenarioPropertyPanel.vue'), 'utf8');
+  const styles = await readFile(sourcePath('assets/main.css'), 'utf8');
+
+  assert.match(source, /const currentRecordingId = computed/);
+  assert.match(source, /const switchableRecordingCount = computed/);
+  assert.match(source, /function isCurrentRecording\(recording\)/);
+  assert.match(source, /if \(isCurrentRecording\(recording\)\) return;/);
+  assert.match(source, /recordingSearch\.value = '';/);
+  assert.match(source, /:disabled="isCurrentRecording\(recording\)"/);
+  assert.match(source, /:aria-current="isCurrentRecording\(recording\) \? 'true' : undefined"/);
+  assert.match(source, /可切换脚本/);
+  assert.match(styles, /\.scenario-v2-recording-list\s*\{[\s\S]*min-height:\s*160px;[\s\S]*overflow-x:\s*hidden;/);
+  assert.match(styles, /\.scenario-v2-recording-list > button:disabled/);
 });
 
 test('scenario workspace boundary separates manage and run permissions for child commands', async () => {

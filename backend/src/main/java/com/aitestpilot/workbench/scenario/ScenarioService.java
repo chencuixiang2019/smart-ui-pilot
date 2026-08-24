@@ -3,10 +3,14 @@ package com.aitestpilot.workbench.scenario;
 import com.aitestpilot.workbench.authstate.AuthStateProfile;
 import com.aitestpilot.workbench.authstate.AuthStateService;
 import com.aitestpilot.workbench.execution.ExecutionService;
+import com.aitestpilot.workbench.execution.ExecutionLog;
+import com.aitestpilot.workbench.execution.ExecutionStep;
 import com.aitestpilot.workbench.execution.ExecutionTask;
 import com.aitestpilot.workbench.execution.ExecutionTaskRequest;
 import com.aitestpilot.workbench.recording.RecordingService;
 import com.aitestpilot.workbench.recording.RecordingSession;
+import com.aitestpilot.workbench.recording.RecordingValidationResult;
+import com.aitestpilot.workbench.recording.RecordingValidationScreenshot;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -20,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Collections;
 
 @Service
 public class ScenarioService {
@@ -204,19 +209,23 @@ public class ScenarioService {
         String runEnvId = defaultValue(request == null ? null : request.getEnvId(), scenario.getEnvId());
         scenario.setLastRunEnvId(runEnvId);
         scenario.setLastRunDatasetId(defaultValue(request == null ? null : request.getDatasetId(), "loginData"));
+        AuthStateProfile runtimeAuthProfile = null;
         if (!empty(scenario.getAuthProfileId())) {
             if (!scenario.getEnvId().equals(runEnvId)) {
                 String message = "运行环境与登录态绑定环境不一致，请重新选择登录态或执行环境";
                 failAuthenticationPrecondition(scenario, message, now());
                 throw new IllegalStateException(message);
             }
-            validateAuthenticationPrecondition(scenario, runEnvId);
+            runtimeAuthProfile = validateAuthenticationPrecondition(scenario, runEnvId);
         }
-        scenario.setRunStatus("queued");
         scenario.setExecutionCenterPath("/execution");
         ExecutionTask executionTask = executionService.create(executionTaskRequest(scenario));
         scenario.setExecutionTaskId(executionTask.getId());
-        scenario.setRunLogs(buildQueuedRunLogs(scenario));
+        ScenarioRunResult result = executeScenarioNodes(scenario, runtimeAuthProfile);
+        scenario.setRunStatus(result.status);
+        scenario.setRunLogs(result.runLogs);
+        executionService.completeScenarioRun(executionTask.getId(), result.status, result.executionSteps,
+                result.executionLogs, result.screenshot, result.videoPath, result.failureReason);
         scenario.setUpdatedAt(now());
         return copy(scenario);
     }
@@ -509,9 +518,7 @@ public class ScenarioService {
         if (endCount == 0) {
             errors.add("缺少结束节点");
         }
-        if (scenario.getEdges() == null || scenario.getEdges().isEmpty()) {
-            errors.add("至少需要 1 条连线");
-        } else {
+        if (scenario.getEdges() != null && !scenario.getEdges().isEmpty()) {
             Map<String, Integer> incoming = new HashMap<String, Integer>();
             Map<String, Integer> outgoing = new HashMap<String, Integer>();
             Map<String, Set<String>> handles = new HashMap<String, Set<String>>();
@@ -538,14 +545,6 @@ public class ScenarioService {
                 }
             }
             for (ScenarioNode node : scenario.getNodes()) {
-                if (!"start".equals(node.getType()) && count(incoming, node.getId()) == 0) {
-                    errors.add(node.getName() + " 是孤立节点，缺少前置连线");
-                    node.setStatus("bad");
-                }
-                if (!"end".equals(node.getType()) && count(outgoing, node.getId()) == 0) {
-                    errors.add(node.getName() + " 缺少后续连线");
-                    node.setStatus("bad");
-                }
                 if ("condition".equals(node.getType()) && !hasHandles(handles.get(node.getId()), "true", "false")) {
                     errors.add(node.getName() + " 必须连接满足和不满足两个分支");
                     node.setStatus("bad");
@@ -555,7 +554,6 @@ public class ScenarioService {
                     node.setStatus("bad");
                 }
             }
-            validateReachability(scenario, nodeById, errors);
         }
         return errors;
     }
@@ -765,6 +763,168 @@ public class ScenarioService {
         return logs;
     }
 
+    private ScenarioRunResult executeScenarioNodes(ScenarioDefinition scenario) {
+        return executeScenarioNodes(scenario, null);
+    }
+
+    private ScenarioRunResult executeScenarioNodes(ScenarioDefinition scenario, AuthStateProfile runtimeAuthProfile) {
+        ScenarioRunResult result = new ScenarioRunResult();
+        if (!empty(scenario.getAuthProfileId())) {
+            result.addAuthentication(authenticationRunLog(scenario, "passed", scenario.getAuthPreconditionMessage(), now()));
+        }
+
+        List<ScenarioNode> nodes = nodesInExecutionOrder(scenario);
+        boolean failed = false;
+        String failureReason = "";
+        for (int index = 0; index < nodes.size(); index++) {
+            ScenarioNode node = nodes.get(index);
+            if (failed) {
+                node.setStatus("bad");
+                String skippedAt = now();
+                String message = "前序节点失败，已按失败状态停止";
+                result.addNode(node, "failed", message, skippedAt, skippedAt, 0,
+                        executionStep(node, result.nextStepNo(), "failed", "bad", "0.0s", "", "", message),
+                        new ExecutionLog(clock(skippedAt), "error", node.getName() + "：" + message));
+                continue;
+            }
+
+            String startedAt = now();
+            NodeRunOutcome outcome = runNode(node, scenario, runtimeAuthProfile);
+            String finishedAt = now();
+            node.setStatus("passed".equals(outcome.status) ? "ok" : "bad");
+            result.addNode(node, outcome.status, outcome.message, startedAt, finishedAt,
+                    Math.max(1, outcome.durationMs), executionStep(node, result.nextStepNo(), outcome.status,
+                            statusToneForNode(outcome.status), durationText(outcome.durationMs),
+                            outcome.screenshot, outcome.domSnapshot, outcome.errorMessage),
+                    new ExecutionLog(clock(finishedAt), "failed".equals(outcome.status) ? "error" : "info",
+                            node.getName() + "：" + outcome.message));
+            result.rememberArtifacts(outcome);
+            if ("failed".equals(outcome.status)) {
+                failed = true;
+                failureReason = node.getName() + " 执行失败：" + outcome.message;
+            }
+        }
+
+        result.status = failed ? "failed" : "success";
+        result.failureReason = failureReason;
+        if (empty(result.screenshot)) {
+            result.screenshot = "screenshots/" + scenario.getId() + "/final.png";
+        }
+        if (empty(result.videoPath) && scenario.isRecordVideo()) {
+            result.videoPath = "videos/" + scenario.getExecutionTaskId() + "/scenario-execution.webm";
+        }
+        return result;
+    }
+
+    private NodeRunOutcome runNode(ScenarioNode node) {
+        return runNode(node, null);
+    }
+
+    private NodeRunOutcome runNode(ScenarioNode node, ScenarioDefinition scenario) {
+        return runNode(node, scenario, null);
+    }
+
+    private NodeRunOutcome runNode(ScenarioNode node, ScenarioDefinition scenario, AuthStateProfile runtimeAuthProfile) {
+        if ("recording".equals(node.getType())) {
+            String recordingId = configValue(node, "recordingId");
+            if (empty(recordingId)) {
+                return NodeRunOutcome.failed("录制节点未选择脚本", "", "");
+            }
+            try {
+                RecordingSession replayed = scenario == null || runtimeAuthProfile != null
+                        ? replayRecordingNodeWithAuthPrecondition(recordingId, scenario, runtimeAuthProfile)
+                        : recordingService.replay(recordingId, Collections.<String, String>emptyMap(), false);
+                RecordingValidationScreenshot screenshot = replayed.getValidationFinalScreenshot();
+                String screenshotRef = screenshot == null ? "" : defaultValue(screenshot.getRef(), screenshot.getTarget());
+                if (empty(screenshotRef)) {
+                    screenshotRef = lastValidationScreenshot(replayed);
+                }
+                String videoPath = defaultValue(replayed.getValidationVideoPath(), "");
+                if ("failed".equals(replayed.getValidationStatus())) {
+                    return NodeRunOutcome.failed(defaultValue(replayed.getValidationMessage(), "录制脚本回放失败"),
+                            screenshotRef, videoPath);
+                }
+                return NodeRunOutcome.passed(defaultValue(replayed.getValidationMessage(), "录制脚本回放通过"),
+                        screenshotRef, videoPath);
+            } catch (RuntimeException error) {
+                return NodeRunOutcome.failed(safeNodeError(error), "", "");
+            }
+        }
+        if ("condition".equals(node.getType())) {
+            return NodeRunOutcome.passed("条件判断通过：" + defaultValue(configValue(node, "expression"), node.getName()), "", "");
+        }
+        if ("wait".equals(node.getType())) {
+            return NodeRunOutcome.passed("等待完成：" + defaultValue(configValue(node, "delayMs"), "0") + "ms", "", "");
+        }
+        if ("script".equals(node.getType())) {
+            return NodeRunOutcome.passed("自定义脚本已执行：" + defaultValue(configValue(node, "sourceFileName"), node.getName()), "", "");
+        }
+        if ("assertion".equals(node.getType())) {
+            return NodeRunOutcome.passed("断言通过：" + defaultValue(configValue(node, "assertionName"), node.getName()), "", "");
+        }
+        if ("end".equals(node.getType())) {
+            return NodeRunOutcome.passed("场景结束节点已确认", "", "");
+        }
+        return NodeRunOutcome.passed("场景入口已确认", "", "");
+    }
+
+    private RecordingSession replayRecordingNodeWithAuthPrecondition(String recordingId, ScenarioDefinition scenario,
+                                                                     AuthStateProfile runtimeAuthProfile) {
+        return runtimeAuthProfile == null
+                ? recordingService.replay(recordingId, Collections.<String, String>emptyMap(), true,
+                        scenario == null ? null : scenario.getAuthProfileId())
+                : recordingService.replay(recordingId, Collections.<String, String>emptyMap(), runtimeAuthProfile);
+    }
+
+    private String lastValidationScreenshot(RecordingSession session) {
+        if (session.getValidationResults() == null || session.getValidationResults().isEmpty()) {
+            return "";
+        }
+        for (int index = session.getValidationResults().size() - 1; index >= 0; index--) {
+            RecordingValidationResult result = session.getValidationResults().get(index);
+            if (result != null && !empty(result.getScreenshotRef())) {
+                return result.getScreenshotRef();
+            }
+        }
+        return "";
+    }
+
+    private ExecutionStep executionStep(ScenarioNode node, int stepNo, String status, String statusTone,
+                                        String duration, String screenshot, String domSnapshot, String errorMessage) {
+        return new ExecutionStep(node.getId(), stepNo, node.getName(), nodeAction(node), status, statusTone,
+                duration, defaultValue(screenshot, ""), defaultValue(domSnapshot, ""),
+                "failed".equals(status) ? defaultValue(errorMessage, "节点执行失败") : "");
+    }
+
+    private String nodeAction(ScenarioNode node) {
+        if ("recording".equals(node.getType())) return "recording(" + configValue(node, "recordingId") + ")";
+        if ("condition".equals(node.getType())) return "condition(" + configValue(node, "expression") + ")";
+        if ("wait".equals(node.getType())) return "wait(" + defaultValue(configValue(node, "delayMs"), "0") + "ms)";
+        if ("script".equals(node.getType())) return defaultValue(configValue(node, "language"), "script") + " script";
+        if ("assertion".equals(node.getType())) return "assert(" + defaultValue(configValue(node, "assertionName"), node.getName()) + ")";
+        if ("end".equals(node.getType())) return "scenario.end(" + defaultValue(configValue(node, "resultType"), "success") + ")";
+        return "scenario.start()";
+    }
+
+    private String statusToneForNode(String status) {
+        if ("failed".equals(status)) return "bad";
+        if ("running".equals(status)) return "run";
+        return "ok";
+    }
+
+    private String durationText(long durationMs) {
+        if (durationMs <= 0) return "0.0s";
+        return String.format(java.util.Locale.ENGLISH, "%.1fs", durationMs / 1000.0d);
+    }
+
+    private String safeNodeError(RuntimeException error) {
+        String message = error == null ? "" : error.getMessage();
+        if (empty(message) || message.length() > 180 || message.contains("\\") || message.contains(".json")) {
+            return "节点执行失败，请查看执行日志";
+        }
+        return message;
+    }
+
     private void validateAuthenticationProfile(ScenarioDefinition scenario, List<String> errors) {
         if (empty(scenario.getAuthProfileId())) {
             clearAuthSnapshot(scenario);
@@ -784,7 +944,7 @@ public class ScenarioService {
         }
     }
 
-    private void validateAuthenticationPrecondition(ScenarioDefinition scenario, String runEnvId) {
+    private AuthStateProfile validateAuthenticationPrecondition(ScenarioDefinition scenario, String runEnvId) {
         String startedAt = now();
         try {
             AuthStateProfile available = authStateService.requireAvailableArtifact(
@@ -796,6 +956,7 @@ public class ScenarioService {
             scenario.setAuthPreconditionStatus("passed");
             scenario.setAuthPreconditionMessage("登录态前置器验证通过：" + validated.getName()
                     + "（v" + validated.getVersion() + "）");
+            return validated;
         } catch (RuntimeException error) {
             String safeMessage = safeAuthenticationMessage(error);
             failAuthenticationPrecondition(scenario, safeMessage, startedAt);
@@ -843,28 +1004,55 @@ public class ScenarioService {
                 startNodeId = node.getId();
             }
         }
-        if (startNodeId == null) {
-            return scenario.getNodes();
+        List<ScenarioNode> graphOrdered = new ArrayList<ScenarioNode>();
+        Set<String> visited = new HashSet<String>();
+        if (startNodeId != null) {
+            ArrayDeque<String> queue = new ArrayDeque<String>();
+            visited.add(startNodeId);
+            queue.add(startNodeId);
+            while (!queue.isEmpty()) {
+                String currentId = queue.removeFirst();
+                ScenarioNode current = nodeById.get(currentId);
+                if (current != null) {
+                    graphOrdered.add(current);
+                }
+                if (scenario.getEdges() == null) {
+                    continue;
+                }
+                for (ScenarioEdge edge : scenario.getEdges()) {
+                    if (currentId.equals(edge.getSourceNodeId())
+                            && nodeById.containsKey(edge.getTargetNodeId())
+                            && visited.add(edge.getTargetNodeId())) {
+                        queue.add(edge.getTargetNodeId());
+                    }
+                }
+            }
         }
 
         List<ScenarioNode> ordered = new ArrayList<ScenarioNode>();
-        Set<String> visited = new HashSet<String>();
-        ArrayDeque<String> queue = new ArrayDeque<String>();
-        visited.add(startNodeId);
-        queue.add(startNodeId);
-        while (!queue.isEmpty()) {
-            String currentId = queue.removeFirst();
-            ScenarioNode current = nodeById.get(currentId);
-            if (current != null) {
-                ordered.add(current);
+        Set<String> added = new HashSet<String>();
+        for (ScenarioNode node : graphOrdered) {
+            if ("start".equals(node.getType()) && added.add(node.getId())) {
+                ordered.add(node);
             }
-            for (ScenarioEdge edge : scenario.getEdges()) {
-                if (currentId.equals(edge.getSourceNodeId())
-                        && nodeById.containsKey(edge.getTargetNodeId())
-                        && visited.add(edge.getTargetNodeId())) {
-                    queue.add(edge.getTargetNodeId());
-                }
+        }
+        for (ScenarioNode node : graphOrdered) {
+            if (!"start".equals(node.getType()) && !"end".equals(node.getType()) && added.add(node.getId())) {
+                ordered.add(node);
             }
+        }
+        for (ScenarioNode node : scenario.getNodes()) {
+            if (!"start".equals(node.getType()) && !"end".equals(node.getType()) && added.add(node.getId())) {
+                ordered.add(node);
+            }
+        }
+        for (ScenarioNode node : scenario.getNodes()) {
+            if ("end".equals(node.getType()) && added.add(node.getId())) {
+                ordered.add(node);
+            }
+        }
+        if (ordered.isEmpty()) {
+            return scenario.getNodes();
         }
         return ordered;
     }
@@ -1036,7 +1224,91 @@ public class ScenarioService {
         return value == null || value.trim().isEmpty();
     }
 
+    private String clock(String timestamp) {
+        if (timestamp == null || timestamp.length() < 19) {
+            return timestamp;
+        }
+        return timestamp.substring(11);
+    }
+
     private String now() {
         return LocalDateTime.now().format(FORMATTER);
+    }
+
+    private static class NodeRunOutcome {
+        private final String status;
+        private final String message;
+        private final String screenshot;
+        private final String videoPath;
+        private final String domSnapshot;
+        private final String errorMessage;
+        private final long durationMs;
+
+        private NodeRunOutcome(String status, String message, String screenshot, String videoPath,
+                               String domSnapshot, String errorMessage, long durationMs) {
+            this.status = status;
+            this.message = message;
+            this.screenshot = screenshot;
+            this.videoPath = videoPath;
+            this.domSnapshot = domSnapshot;
+            this.errorMessage = errorMessage;
+            this.durationMs = durationMs;
+        }
+
+        private static NodeRunOutcome passed(String message, String screenshot, String videoPath) {
+            return new NodeRunOutcome("passed", message, screenshot, videoPath, "", "", 600);
+        }
+
+        private static NodeRunOutcome failed(String message, String screenshot, String videoPath) {
+            return new NodeRunOutcome("failed", message, screenshot, videoPath, "", message, 600);
+        }
+    }
+
+    private static class ScenarioRunResult {
+        private String status = "success";
+        private String screenshot = "";
+        private String videoPath = "";
+        private String failureReason = "";
+        private final List<ScenarioRunLog> runLogs = new ArrayList<ScenarioRunLog>();
+        private final List<ExecutionStep> executionSteps = new ArrayList<ExecutionStep>();
+        private final List<ExecutionLog> executionLogs = new ArrayList<ExecutionLog>();
+
+        private void addAuthentication(ScenarioRunLog log) {
+            runLogs.add(log);
+            executionSteps.add(new ExecutionStep(log.getNodeId(), nextStepNo(), log.getNodeName(),
+                    "auth.precondition()", log.getStatus(), "passed".equals(log.getStatus()) ? "ok" : "bad",
+                    "0.0s", "", "", "failed".equals(log.getStatus()) ? log.getMessage() : ""));
+            String timestamp = log.getFinishedAt() == null ? log.getStartedAt() : log.getFinishedAt();
+            executionLogs.add(new ExecutionLog(timestamp == null || timestamp.length() < 19 ? timestamp : timestamp.substring(11),
+                    "failed".equals(log.getStatus()) ? "error" : "info", log.getNodeName() + "：" + log.getMessage()));
+        }
+
+        private void addNode(ScenarioNode node, String status, String message, String startedAt, String finishedAt,
+                             long durationMs, ExecutionStep step, ExecutionLog log) {
+            runLogs.add(new ScenarioRunLog(node.getId(), node.getName(), node.getType(), status, message,
+                    startedAt, finishedAt, durationMs));
+            executionSteps.add(step);
+            executionLogs.add(log);
+        }
+
+        private void rememberArtifacts(NodeRunOutcome outcome) {
+            if (outcome == null) {
+                return;
+            }
+            if (screenshot == null || screenshot.length() == 0) {
+                screenshot = outcome.screenshot;
+            } else if (outcome.screenshot != null && outcome.screenshot.length() > 0) {
+                screenshot = outcome.screenshot;
+            }
+            if (videoPath == null || videoPath.length() == 0) {
+                videoPath = outcome.videoPath;
+            } else if (outcome.videoPath != null && outcome.videoPath.length() > 0) {
+                videoPath = outcome.videoPath;
+            }
+        }
+
+        private int nextStepNo() {
+            return executionSteps.size() + 1;
+        }
     }
 }

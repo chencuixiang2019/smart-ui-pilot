@@ -94,6 +94,244 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function labelOf(options = [], value, fallback = value) {
+  return options.find((item) => item.value === value)?.label || fallback || '';
+}
+
+function scenarioTaskStatus(scenario, executionTask) {
+  if (executionTask?.status) {
+    return {
+      status: executionTask.status,
+      statusLabel: executionTask.statusLabel || statusLabel(executionTask.status),
+      statusTone: executionTask.statusTone || statusTone(executionTask.status)
+    };
+  }
+  if (scenario?.runStatus === 'queued' || scenario?.runStatus === 'running') {
+    return { status: 'running', statusLabel: '运行中', statusTone: 'run' };
+  }
+  if (scenario?.runStatus === 'success') {
+    return { status: 'success', statusLabel: '已完成', statusTone: 'ok' };
+  }
+  if (scenario?.runStatus === 'failed') {
+    return { status: 'failed', statusLabel: '失败', statusTone: 'bad' };
+  }
+  return { status: 'pending', statusLabel: '待执行', statusTone: 'warn' };
+}
+
+function statusLabel(status) {
+  if (status === 'running') return '运行中';
+  if (status === 'success') return '已完成';
+  if (status === 'failed') return '失败';
+  if (status === 'canceled') return '已取消';
+  return '待执行';
+}
+
+function statusTone(status) {
+  if (status === 'running') return 'run';
+  if (status === 'success') return 'ok';
+  if (status === 'failed') return 'bad';
+  if (status === 'canceled') return 'gray';
+  return 'warn';
+}
+
+function findScenarioExecutionTask(scenario, executionTasks = []) {
+  if (scenario.executionTaskId) {
+    const direct = executionTasks.find((task) => task.id === scenario.executionTaskId);
+    if (direct) return direct;
+    if (scenario.runStatus && ['success', 'failed', 'running', 'queued'].includes(scenario.runStatus)) {
+      return null;
+    }
+  }
+  return executionTasks.find((task) => task.scenarioId === scenario.id && ['running', 'pending'].includes(task.status))
+    || executionTasks.find((task) => task.scenarioId === scenario.id)
+    || null;
+}
+
+function nodeStatusTone(status) {
+  if (status === 'passed') return 'ok';
+  if (status === 'failed') return 'bad';
+  if (status === 'running') return 'run';
+  if (status === 'skipped') return 'gray';
+  return statusTone(status);
+}
+
+function normalizeNodeExecutionStatus(node, runLog, scenario) {
+  const rawStatus = runLog?.status || node?.status || '';
+  if (['ok', 'passed', 'success'].includes(rawStatus)) return 'passed';
+  if (['bad', 'failed', 'failure'].includes(rawStatus)) return 'failed';
+  if (['run', 'running'].includes(rawStatus)) return 'running';
+  if (rawStatus === 'skipped') return 'skipped';
+  if (rawStatus === 'queued') return 'queued';
+  if (rawStatus === 'pending') return 'pending';
+  if (node?.type === 'start') return 'passed';
+  return ['queued', 'running'].includes(scenario?.runStatus) ? 'queued' : 'pending';
+}
+
+function formatDuration(durationMs) {
+  const value = Number(durationMs);
+  if (!Number.isFinite(value) || value <= 0) return '-';
+  if (value < 1000) return `${value}ms`;
+  return `${(value / 1000).toFixed(1)}s`;
+}
+
+function configValue(node, key, fallback = '') {
+  const value = node?.config?.[key];
+  return value === undefined || value === null || value === '' ? fallback : value;
+}
+
+function scenarioNodeAction(node) {
+  if (!node) return 'node.run()';
+  if (node.type === 'start') return node.description || 'scenario.start()';
+  if (node.type === 'end') return `scenario.end(${configValue(node, 'resultType', 'success')})`;
+  if (node.type === 'recording') return `recording(${configValue(node, 'recordingId', node.name || node.id)})`;
+  if (node.type === 'condition') return `condition(${configValue(node, 'expression', node.description || node.name)})`;
+  if (node.type === 'wait') return `wait(${configValue(node, 'delayMs', configValue(node, 'timeoutMs', 0))}ms)`;
+  if (node.type === 'loop') return `loop(${configValue(node, 'count', configValue(node, 'datasetId', node.name))})`;
+  if (node.type === 'script') return `${configValue(node, 'language', 'script')} script`;
+  if (node.type === 'assertion') return `assert(${configValue(node, 'assertionName', configValue(node, 'expression', node.name))})`;
+  return node.description || node.type || 'node.run()';
+}
+
+function nodesInScenarioOrder(scenario) {
+  const nodes = Array.isArray(scenario?.nodes) ? scenario.nodes : [];
+  const edges = Array.isArray(scenario?.edges) ? scenario.edges : [];
+  if (!nodes.length || !edges.length) return nodes;
+
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const startNode = nodes.find((node) => node.type === 'start') || nodes[0];
+  const ordered = [];
+  const visited = new Set();
+  const queue = [startNode.id];
+
+  while (queue.length) {
+    const id = queue.shift();
+    const node = nodeById.get(id);
+    if (!node || visited.has(id)) continue;
+    visited.add(id);
+    ordered.push(node);
+    edges
+      .filter((edge) => edge.sourceNodeId === id && nodeById.has(edge.targetNodeId))
+      .forEach((edge) => queue.push(edge.targetNodeId));
+  }
+
+  nodes.forEach((node) => {
+    if (!visited.has(node.id)) ordered.push(node);
+  });
+  return ordered;
+}
+
+function buildScenarioExecutionSteps(scenario) {
+  const runLogByNodeId = new Map((scenario?.runLogs || []).map((log) => [log.nodeId, log]));
+  return nodesInScenarioOrder(scenario).map((node, index) => {
+    const runLog = runLogByNodeId.get(node.id);
+    const status = normalizeNodeExecutionStatus(node, runLog, scenario);
+    return {
+      id: node.id || `scenario-step-${index + 1}`,
+      stepNo: index + 1,
+      name: runLog?.nodeName || node.name || node.id || `节点 ${index + 1}`,
+      action: scenarioNodeAction(node),
+      status,
+      statusTone: nodeStatusTone(status),
+      duration: formatDuration(runLog?.durationMs),
+      screenshot: runLog?.screenshot || '',
+      domSnapshot: runLog?.domSnapshot || '',
+      errorMessage: status === 'failed' ? (runLog?.message || node.description || '节点执行失败') : ''
+    };
+  });
+}
+
+function buildScenarioExecutionLogs(scenario, matchedTask) {
+  if (Array.isArray(scenario?.runLogs) && scenario.runLogs.length) {
+    return scenario.runLogs.map((log, index) => ({
+      timestamp: log.finishedAt || log.startedAt || matchedTask?.startTime || '-',
+      level: log.status === 'failed' ? 'error' : (log.status === 'queued' ? 'info' : 'info'),
+      message: `${log.nodeName || `节点 ${index + 1}`}：${log.message || log.status || '等待执行'}`
+    }));
+  }
+  return matchedTask?.logs || [];
+}
+
+function currentScenarioStepName(steps, fallback = '等待执行场景') {
+  const running = steps.find((step) => step.status === 'running');
+  if (running) return running.name;
+  const failed = steps.find((step) => step.status === 'failed');
+  if (failed) return failed.name;
+  const waiting = steps.find((step) => ['queued', 'pending'].includes(step.status) && step.action !== 'scenario.start()');
+  if (waiting) return waiting.name;
+  return steps.length ? steps[steps.length - 1].name : fallback;
+}
+
+function currentScenarioStepIndex(steps, fallback = 0) {
+  const active = steps.find((step) => ['running', 'queued', 'pending', 'failed'].includes(step.status));
+  if (active) return active.stepNo - 1;
+  const passedCount = steps.filter((step) => step.status === 'passed').length;
+  return passedCount || fallback;
+}
+
+function scenarioProgress(steps, matchedTask) {
+  if (Number(matchedTask?.progress) > 0) return matchedTask.progress;
+  if (!steps.length) return 0;
+  const passedCount = steps.filter((step) => step.status === 'passed').length;
+  return Math.round((passedCount / steps.length) * 100);
+}
+
+function scenarioExecutionArtifacts(scenario, matchedTask) {
+  const taskId = matchedTask?.id || scenario?.executionTaskId || '';
+  const hasRealScreenshot = matchedTask?.screenshot && matchedTask.screenshot !== 'schedule-waiting';
+  return {
+    screenshot: hasRealScreenshot ? matchedTask.screenshot : (taskId ? `artifacts/execution/${taskId}/final-screenshot.png` : ''),
+    videoPath: matchedTask?.videoPath || matchedTask?.videoUrl || matchedTask?.video || (taskId ? `artifacts/execution/${taskId}/execution-video.webm` : ''),
+    reportId: matchedTask?.reportId || (taskId ? `report_${taskId}` : '')
+  };
+}
+
+export function buildScenarioExecutionTasks(scenarios = [], executionTasks = [], options = {}) {
+  return scenarios.map((scenario) => {
+    const matchedTask = findScenarioExecutionTask(scenario, executionTasks);
+    const state = scenarioTaskStatus(scenario, matchedTask);
+    const envId = matchedTask?.envId || scenario.lastRunEnvId || scenario.envId || 'env_test';
+    const owner = matchedTask?.executor || scenario.owner || 'admin';
+    const scenarioSteps = buildScenarioExecutionSteps(scenario);
+    const steps = scenarioSteps.length ? scenarioSteps : (matchedTask?.steps || []);
+    const logs = buildScenarioExecutionLogs(scenario, matchedTask);
+    const artifacts = scenarioExecutionArtifacts(scenario, matchedTask);
+    const hasScenarioRun = Boolean(matchedTask?.id || scenario.executionTaskId || scenario.runStatus);
+    const nodeCount = steps.length || (Array.isArray(scenario.nodes) ? scenario.nodes.length : 0);
+    return {
+      ...(matchedTask || {}),
+      id: matchedTask?.id || `scenario:${scenario.id}`,
+      sourceType: 'scenario',
+      taskType: 'immediate',
+      name: scenario.name,
+      appId: matchedTask?.appId || scenario.appId || 'app_shop',
+      appName: matchedTask?.appName || '',
+      scenarioId: scenario.id,
+      scenarioName: scenario.name,
+      scenarioDescription: scenario.description || scenario.validationSummary || '',
+      executionTaskId: matchedTask?.id || scenario.executionTaskId || '',
+      envId,
+      environmentName: matchedTask?.environmentName || labelOf(options.environmentOptions, envId, envId),
+      datasetId: matchedTask?.datasetId || scenario.lastRunDatasetId || 'loginData',
+      executor: owner,
+      status: state.status,
+      statusLabel: state.statusLabel,
+      statusTone: state.statusTone,
+      startTime: matchedTask?.startTime || scenario.updatedAt || '-',
+      progress: hasScenarioRun ? scenarioProgress(steps, matchedTask) : (matchedTask?.progress || 0),
+      currentStepIndex: hasScenarioRun ? currentScenarioStepIndex(steps, matchedTask?.currentStepIndex || 0) : (matchedTask?.currentStepIndex || 0),
+      totalSteps: nodeCount || matchedTask?.totalSteps || 0,
+      currentStepName: hasScenarioRun && scenarioSteps.length ? currentScenarioStepName(steps, matchedTask?.currentStepName) : (matchedTask?.currentStepName || '等待执行场景'),
+      screenshot: artifacts.screenshot,
+      videoPath: artifacts.videoPath,
+      reportId: artifacts.reportId,
+      steps,
+      logs,
+      canExecuteScenario: true,
+      canPauseScenario: state.status === 'running' && Boolean(matchedTask?.id || scenario.executionTaskId)
+    };
+  });
+}
+
 function normalizeExecutionCenter(data, fromFallback = false) {
   const seed = clone(fallbackExecutionCenter);
   const tasks = data?.tasks || seed.tasks;

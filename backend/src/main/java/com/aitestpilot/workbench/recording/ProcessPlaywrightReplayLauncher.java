@@ -239,7 +239,7 @@ public class ProcessPlaywrightReplayLauncher implements PlaywrightReplayLauncher
             throw new IllegalStateException("Unable to create validation video directory: " + videoParent.getAbsolutePath());
         }
 
-        String rawRecordingDraft = defaultText(session.getRawRecordingDraft(), "");
+        String rawRecordingDraft = PlaywrightReplayDrafts.prepareForReplay(defaultText(session.getRawRecordingDraft(), ""));
         String replayFunctionName = detectReplayFunctionName(rawRecordingDraft);
         String rawRecordingDraftBase64 = Base64.getEncoder()
                 .encodeToString(rawRecordingDraft.getBytes(StandardCharsets.UTF_8));
@@ -251,7 +251,13 @@ public class ProcessPlaywrightReplayLauncher implements PlaywrightReplayLauncher
         script.append("import base64\n");
         script.append("import json\n");
         script.append("import os\n");
+        script.append("import re\n");
         script.append("import sys\n\n");
+        script.append("try:\n");
+        script.append("    sys.stdout.reconfigure(encoding=\"utf-8\", errors=\"replace\")\n");
+        script.append("    sys.stderr.reconfigure(encoding=\"utf-8\", errors=\"replace\")\n");
+        script.append("except Exception:\n");
+        script.append("    pass\n\n");
         script.append("VIDEO_DIRECTORY = \"").append(pyString(videoParent.getAbsolutePath())).append("\"\n");
         script.append("FINAL_VIDEO = \"").append(pyString(videoFile.getAbsolutePath())).append("\"\n\n");
         script.append("AUTH_STATE_PATH = \"").append(pyString(defaultText(session.rawAuthStatePath(), ""))).append("\"\n");
@@ -275,16 +281,50 @@ public class ProcessPlaywrightReplayLauncher implements PlaywrightReplayLauncher
         }
         script.append("}\n");
         script.append("AITESTPILOT_FAILED_STEP_LINES = set()\n");
+        script.append("AITESTPILOT_SOFT_ASSERT_DEPTH = 0\n");
         script.append("AITESTPILOT_LOGIN_GUARD_STEP = ").append(loginReplayGuard.failureStepIndex).append("\n\n");
         script.append("def aitestpilot_trace(frame, event, arg):\n");
         script.append("    if frame.f_code.co_filename == RAW_SCRIPT_FILENAME:\n");
         script.append("        marker = AITESTPILOT_STEP_LINES.get(frame.f_lineno)\n");
         script.append("        if marker is not None and event == \"line\":\n");
         script.append("            print(\"[AITESTPILOT_STEP_START] \" + marker)\n");
-        script.append("        if marker is not None and event == \"exception\" and frame.f_lineno not in AITESTPILOT_FAILED_STEP_LINES:\n");
+        script.append("        if marker is not None and event == \"exception\" and AITESTPILOT_SOFT_ASSERT_DEPTH <= 0 and frame.f_lineno not in AITESTPILOT_FAILED_STEP_LINES:\n");
         script.append("            AITESTPILOT_FAILED_STEP_LINES.add(frame.f_lineno)\n");
         script.append("            print(\"[AITESTPILOT_STEP_FAIL] \" + marker + \"|\" + str(arg[1]))\n");
         script.append("    return aitestpilot_trace\n\n");
+        script.append("def aitestpilot_current_step_marker():\n");
+        script.append("    frame = sys._getframe(1)\n");
+        script.append("    while frame is not None:\n");
+        script.append("        if frame.f_code.co_filename == RAW_SCRIPT_FILENAME:\n");
+        script.append("            marker = AITESTPILOT_STEP_LINES.get(frame.f_lineno)\n");
+        script.append("            if marker is not None:\n");
+        script.append("                return marker\n");
+        script.append("        frame = frame.f_back\n");
+        script.append("    return \"0|assert\"\n\n");
+        script.append("def aitestpilot_safe_text(value):\n");
+        script.append("    text = str(value)\n");
+        script.append("    return \"\".join(ch for ch in text if not (\"\\ue000\" <= ch <= \"\\uf8ff\"))\n\n");
+        script.append("def aitestpilot_soft_assert(action, label):\n");
+        script.append("    global AITESTPILOT_SOFT_ASSERT_DEPTH\n");
+        script.append("    marker = aitestpilot_current_step_marker()\n");
+        script.append("    AITESTPILOT_SOFT_ASSERT_DEPTH += 1\n");
+        script.append("    try:\n");
+        script.append("        action()\n");
+        script.append("    except Exception as error:\n");
+        script.append("        print(\"[AITESTPILOT_STEP_SOFT_FAIL] \" + marker + \"|\" + aitestpilot_safe_text(label) + \"|\" + aitestpilot_safe_text(error))\n\n");
+        script.append("    finally:\n");
+        script.append("        AITESTPILOT_SOFT_ASSERT_DEPTH -= 1\n\n");
+        script.append("def aitestpilot_assert_visible(locator_factory, label):\n");
+        script.append("    def action():\n");
+        script.append("        locator = locator_factory()\n");
+        script.append("        locator.first.wait_for(state=\"visible\", timeout=3000)\n");
+        script.append("    aitestpilot_soft_assert(action, label)\n\n");
+        script.append("def aitestpilot_assert_condition(condition_factory, label, message_factory=None):\n");
+        script.append("    def action():\n");
+        script.append("        if not condition_factory():\n");
+        script.append("            detail = message_factory() if callable(message_factory) else label\n");
+        script.append("            raise AssertionError(detail)\n");
+        script.append("    aitestpilot_soft_assert(action, label)\n\n");
         script.append("def aitestpilot_replay_main():\n");
         script.append("    with sync_playwright() as playwright:\n");
         script.append("        browser_type = getattr(playwright, \"").append(pyString(browserType)).append("\")\n");
@@ -309,7 +349,7 @@ public class ProcessPlaywrightReplayLauncher implements PlaywrightReplayLauncher
         script.append("                    print(f\"[AITESTPILOT_PRELOAD_WARNING] {error}\")\n");
         script.append("            sys.settrace(aitestpilot_trace)\n");
         script.append("            try:\n");
-        script.append("                replay_namespace = {\"__name__\": \"aitestpilot_raw_recording\"}\n");
+        script.append("                replay_namespace = {\"__name__\": \"aitestpilot_raw_recording\", \"re\": re, \"aitestpilot_soft_assert\": aitestpilot_soft_assert, \"aitestpilot_assert_visible\": aitestpilot_assert_visible, \"aitestpilot_assert_condition\": aitestpilot_assert_condition}\n");
         script.append("                exec(compile(RAW_RECORDING_DRAFT, RAW_SCRIPT_FILENAME, \"exec\"), replay_namespace, replay_namespace)\n");
         script.append("                replay_function = replay_namespace.get(\"")
                 .append(pyString(defaultText(replayFunctionName, ""))).append("\")\n");
@@ -408,19 +448,7 @@ public class ProcessPlaywrightReplayLauncher implements PlaywrightReplayLauncher
     }
 
     private String replayActionType(String line) {
-        if (line.contains("page.goto(")) {
-            return "navigate";
-        }
-        if (line.contains(".fill(")) {
-            return "input";
-        }
-        if (line.contains(".click(")) {
-            return "click";
-        }
-        if (line.startsWith("expect(") || line.contains("expect(")) {
-            return "assert";
-        }
-        return null;
+        return PlaywrightReplayDrafts.replayActionType(line);
     }
 
     private boolean isLoginSubmitAction(String line, String normalizedLine) {

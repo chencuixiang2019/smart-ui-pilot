@@ -208,6 +208,7 @@ class RecordingControllerTest {
                 + "\"recordingName\":\"导入登录录制\","
                 + "\"startUrl\":\"https://test.shop.com/login\","
                 + "\"browserType\":\"chromium\","
+                + "\"sourceFileName\":\"login.py\","
                 + "\"rawRecordingDraft\":\"from playwright.sync_api import Page\\n\\ndef test_example(page: Page):\\n    page.goto(\\\"https://test.shop.com/login\\\")\\n\""
                 + "}";
 
@@ -217,6 +218,7 @@ class RecordingControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.recordingName").value("导入登录录制"))
                 .andExpect(jsonPath("$.data.status").value("script_review"))
+                .andExpect(jsonPath("$.data.sourceFileName").value("login.py"))
                 .andExpect(jsonPath("$.data.rawRecordingDraft").value(containsString("def test_example")))
                 .andExpect(jsonPath("$.data.scriptConfirmed").value(false));
     }

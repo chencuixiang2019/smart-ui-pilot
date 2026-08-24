@@ -297,25 +297,26 @@ class ApplicationScopeIntegrationTest {
 
         mockMvc.perform(get("/api/reports/overview").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalTasks").value(16))
-                .andExpect(jsonPath("$.data.totalCases").value(216))
-                .andExpect(jsonPath("$.data.passRate").value(89.35));
+                .andExpect(jsonPath("$.data.totalTasks").value(1))
+                .andExpect(jsonPath("$.data.totalCases").value(1))
+                .andExpect(jsonPath("$.data.passRate").value(0.0))
+                .andExpect(jsonPath("$.data.qualityScenarios[0].executionTaskId").value(authorizedExecutionId));
         mockMvc.perform(get("/api/reports/overview").session(session).param("appId", "all"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalTasks").value(16))
-                .andExpect(jsonPath("$.data.totalCases").value(216));
+                .andExpect(jsonPath("$.data.totalTasks").value(1))
+                .andExpect(jsonPath("$.data.totalCases").value(1));
         mockMvc.perform(get("/api/reports/overview").session(session).param("appId", "app_001"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalTasks").value(8))
-                .andExpect(jsonPath("$.data.totalCases").value(100));
+                .andExpect(jsonPath("$.data.totalTasks").value(1))
+                .andExpect(jsonPath("$.data.totalCases").value(1));
         mockMvc.perform(get("/api/reports/trends").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.points[0].total").value(24))
-                .andExpect(jsonPath("$.data.points[0].passed").value(21));
+                .andExpect(jsonPath("$.data.points[6].total").value(1))
+                .andExpect(jsonPath("$.data.points[6].passed").value(0));
         mockMvc.perform(get("/api/reports/failures").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalFailures").value(23))
-                .andExpect(jsonPath("$.data.items", hasSize(2)));
+                .andExpect(jsonPath("$.data.totalFailures").value(0))
+                .andExpect(jsonPath("$.data.items", hasSize(0)));
     }
 
     @Test
@@ -324,11 +325,9 @@ class ApplicationScopeIntegrationTest {
 
         mockMvc.perform(get("/api/reports/overview").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.metrics[0].detail").value(CURRENT_APPLICATION_SCOPE))
-                .andExpect(jsonPath("$.data.metrics[1].detail").value(CURRENT_APPLICATION_SCOPE))
-                .andExpect(jsonPath("$.data.metrics[2].detail").value(CURRENT_APPLICATION_SCOPE))
-                .andExpect(jsonPath("$.data.metrics[3].detail").value(CURRENT_APPLICATION_SCOPE))
-                .andExpect(jsonPath("$.data.metrics[4].detail").value(CURRENT_APPLICATION_SCOPE));
+                .andExpect(jsonPath("$.data.metrics[0].value").value("1"))
+                .andExpect(jsonPath("$.data.metrics[*].detail", not(hasItem("app_admin"))))
+                .andExpect(jsonPath("$.data.metrics[*].detail", not(hasItem("app_shop"))));
     }
 
     @Test

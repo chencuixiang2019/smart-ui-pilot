@@ -51,6 +51,29 @@ public class ExecutionService {
         return new ArrayList<ExecutionLog>(task(id).getLogs());
     }
 
+    public synchronized ExecutionTask completeScenarioRun(String id, String status, List<ExecutionStep> steps,
+                                                          List<ExecutionLog> logs, String screenshot,
+                                                          String videoPath, String failureReason) {
+        ExecutionTask task = task(id);
+        List<ExecutionStep> safeSteps = steps == null ? new ArrayList<ExecutionStep>() : new ArrayList<ExecutionStep>(steps);
+        List<ExecutionLog> safeLogs = logs == null ? new ArrayList<ExecutionLog>() : new ArrayList<ExecutionLog>(logs);
+        applyStatus(task, "failed".equals(status) ? "failed" : "success", "failed".equals(status) ? progressFromSteps(safeSteps) : 100);
+        task.setEndTime(now());
+        task.setDuration("0m " + Math.max(1, safeSteps.size()) + "s");
+        task.setCurrentStepIndex(safeSteps.size());
+        task.setTotalSteps(safeSteps.size());
+        task.setCurrentStepName(safeSteps.isEmpty() ? "场景执行完成" : safeSteps.get(safeSteps.size() - 1).getName());
+        task.setPassRate(passRate(safeSteps));
+        task.setFailureReason(defaultText(failureReason, ""));
+        task.setScreenshot(defaultText(screenshot, task.getScreenshot()));
+        task.setVideoPath(defaultText(videoPath, task.getVideoPath()));
+        task.setVideoUrl(isBlank(task.getVideoPath()) ? "" : "/artifacts/" + task.getVideoPath());
+        task.setReportId("report_" + id);
+        task.setSteps(safeSteps);
+        task.setLogs(safeLogs);
+        return copyTask(task);
+    }
+
     public synchronized ExecutionTask create(ExecutionTaskRequest request) {
         validateCreateRequest(request);
         String id = "exec_" + (++sequence);
@@ -385,6 +408,8 @@ public class ExecutionService {
         copy.setReportId(source.getReportId());
         copy.setFailureReason(source.getFailureReason());
         copy.setScreenshot(source.getScreenshot());
+        copy.setVideoPath(source.getVideoPath());
+        copy.setVideoUrl(source.getVideoUrl());
         copy.setSteps(new ArrayList<ExecutionStep>(source.getSteps()));
         copy.setLogs(new ArrayList<ExecutionLog>(source.getLogs()));
         return copy;
@@ -406,6 +431,32 @@ public class ExecutionService {
             }
         }
         return task.getSteps().isEmpty() ? "" : task.getSteps().get(task.getSteps().size() - 1).getId();
+    }
+
+    private int progressFromSteps(List<ExecutionStep> steps) {
+        if (steps == null || steps.isEmpty()) {
+            return 0;
+        }
+        int completed = 0;
+        for (ExecutionStep step : steps) {
+            if (step != null && !"pending".equals(step.getStatus()) && !"queued".equals(step.getStatus())) {
+                completed++;
+            }
+        }
+        return Math.max(1, Math.min(100, Math.round(completed * 100.0f / steps.size())));
+    }
+
+    private String passRate(List<ExecutionStep> steps) {
+        if (steps == null || steps.isEmpty()) {
+            return "-";
+        }
+        int passed = 0;
+        for (ExecutionStep step : steps) {
+            if (step != null && "passed".equals(step.getStatus())) {
+                passed++;
+            }
+        }
+        return Math.round(passed * 1000.0 / steps.size()) / 10.0 + "%";
     }
 
     private String labelOf(List<ExecutionOption> options, String value) {

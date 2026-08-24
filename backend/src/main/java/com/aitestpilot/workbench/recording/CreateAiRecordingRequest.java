@@ -7,6 +7,7 @@ public class CreateAiRecordingRequest {
 
     private String appId;
     private String envId;
+    private String authProfileId;
     private String businessGoal;
     private String startUrl;
     private String naturalLanguageScript;
@@ -34,6 +35,14 @@ public class CreateAiRecordingRequest {
 
     public void setEnvId(String envId) {
         this.envId = envId;
+    }
+
+    public String getAuthProfileId() {
+        return authProfileId;
+    }
+
+    public void setAuthProfileId(String authProfileId) {
+        this.authProfileId = authProfileId;
     }
 
     public String getBusinessGoal() {

@@ -175,6 +175,7 @@ public class RecordingService {
         session.setCapturePolicy(CapturePolicy.keyScreenshotAndDom());
         session.setStatus("script_review");
         session.setStatusTone("warn");
+        session.setSourceFileName(sanitizeSourceFileName(request.getSourceFileName()));
         clearScriptConfirmation(session);
         session.setSteps(mockSteps(session.getId(), session.getStartUrl()));
         session.setStepCount(session.getSteps().size());
@@ -211,6 +212,7 @@ public class RecordingService {
         session.setEnvName(dataManagementService.environmentLabel(request.getEnvId()));
         session.setStartUrl(request.getStartUrl().trim());
         session.setBrowserType("chromium");
+        bindAuthProfile(request.getAuthProfileId(), session);
         session.setCapturePolicy(CapturePolicy.fullVideoOnly());
         session.setStatus("draft");
         session.setStatusTone("gray");
@@ -364,13 +366,37 @@ public class RecordingService {
 
     public synchronized RecordingSession replay(String id, Map<String, String> runtimeValues,
                                                 boolean useAuthPrecondition) {
+        return replay(id, runtimeValues, useAuthPrecondition, null);
+    }
+
+    public synchronized RecordingSession replay(String id, Map<String, String> runtimeValues,
+                                                boolean useAuthPrecondition, String authProfileOverrideId) {
+        return replayInternal(id, runtimeValues, useAuthPrecondition, authProfileOverrideId, null);
+    }
+
+    public synchronized RecordingSession replay(String id, Map<String, String> runtimeValues,
+                                                AuthStateProfile authProfileOverride) {
+        return replayInternal(id, runtimeValues, true, null, authProfileOverride);
+    }
+
+    private RecordingSession replayInternal(String id, Map<String, String> runtimeValues,
+                                            boolean useAuthPrecondition, String authProfileOverrideId,
+                                            AuthStateProfile authProfileOverride) {
         RecordingSession session = get(id);
         if (isBlank(session.getRawRecordingDraft())) {
             throw new IllegalStateException("Recording " + session.getId() + " must have rawRecordingDraft before replay");
         }
 
-        if (useAuthPrecondition) {
-            refreshAuthProfile(session);
+        RecordingSession replaySource = session;
+        boolean shouldRefreshAuthProfile = useAuthPrecondition;
+        if (authProfileOverride != null) {
+            replaySource = replaySourceWithAuthOverride(session, authProfileOverride);
+            shouldRefreshAuthProfile = false;
+        } else if (!isBlank(authProfileOverrideId)) {
+            replaySource = replaySourceWithAuthOverride(session, authProfileOverrideId.trim());
+        }
+        if (shouldRefreshAuthProfile) {
+            refreshAuthProfile(replaySource);
         }
         Map<String, String> executionValues = runtimeValues == null
                 ? Collections.<String, String>emptyMap() : runtimeValues;
@@ -378,7 +404,7 @@ public class RecordingService {
                 session.getId(), session.getEnvId(), session.getRawRecordingDraft(),
                 executionValues);
         ReplayLaunch launch = replayLauncher.launch(replaySnapshot(
-                session, executionSnapshot.getResolvedScript(), useAuthPrecondition));
+                replaySource, executionSnapshot.getResolvedScript(), useAuthPrecondition));
         String replayStartedAt = now();
         session.setReplayStatus(launch.getStatus());
         session.setReplayCommand(launch.getCommand());
@@ -402,11 +428,37 @@ public class RecordingService {
         return session;
     }
 
+    private RecordingSession replaySourceWithAuthOverride(RecordingSession session, String authProfileId) {
+        RecordingSession override = baseReplaySource(session);
+        override.setAuthProfileId(authProfileId);
+        return override;
+    }
+
+    private RecordingSession replaySourceWithAuthOverride(RecordingSession session, AuthStateProfile authProfile) {
+        RecordingSession override = baseReplaySource(session);
+        applyAuthProfile(authProfile, override);
+        return override;
+    }
+
+    private RecordingSession baseReplaySource(RecordingSession session) {
+        RecordingSession override = new RecordingSession();
+        override.setId(session.getId());
+        override.setRecordingName(session.getRecordingName());
+        override.setSourceFileName(session.getSourceFileName());
+        override.setAppId(session.getAppId());
+        override.setEnvId(session.getEnvId());
+        override.setStartUrl(session.getStartUrl());
+        override.setBrowserType(session.getBrowserType());
+        override.setRawRecordingDraft(session.getRawRecordingDraft());
+        return override;
+    }
+
     private RecordingSession replaySnapshot(RecordingSession source, String resolvedDraft,
                                             boolean useAuthPrecondition) {
         RecordingSession snapshot = new RecordingSession();
         snapshot.setId(source.getId());
         snapshot.setRecordingName(source.getRecordingName());
+        snapshot.setSourceFileName(source.getSourceFileName());
         snapshot.setStartUrl(source.getStartUrl());
         snapshot.setBrowserType(source.getBrowserType());
         if (useAuthPrecondition) {
@@ -421,7 +473,7 @@ public class RecordingService {
     }
 
     private String resolveValidationStatus(ReplayLaunch launch, List<RecordingValidationResult> validationResults) {
-        if (hasFailedValidationStep(validationResults)
+        if (hasBlockingFailedValidationStep(validationResults)
                 || isFinalScreenshotMissing(launch)
                 || "failed".equals(launch.getStatus())) {
             return "failed";
@@ -436,8 +488,11 @@ public class RecordingService {
         if (isFinalScreenshotMissing(launch)) {
             return "Playwright headless validation finished but the final screenshot was not generated. Check AITESTPILOT_SCREENSHOT_FAILED in the replay log.";
         }
-        if (hasFailedValidationStep(validationResults)) {
+        if (hasBlockingFailedValidationStep(validationResults)) {
             return "Playwright headless validation stopped after a failed step; following steps were marked failed.";
+        }
+        if (hasFailedValidationStep(validationResults)) {
+            return "Playwright headless validation completed; assertion failures were recorded and execution continued.";
         }
         if ("passed".equals(resolveValidationStatus(launch, validationResults))) {
             return "Playwright headless validation completed and captured the final browser screenshot.";
@@ -495,11 +550,25 @@ public class RecordingService {
         return false;
     }
 
+    private boolean hasBlockingFailedValidationStep(List<RecordingValidationResult> validationResults) {
+        if (validationResults == null) {
+            return false;
+        }
+        for (RecordingValidationResult result : validationResults) {
+            if (result != null && "failed".equals(result.getStatus())
+                    && !"assert".equals(defaultText(result.getActionType(), ""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private List<RecordingValidationResult> buildValidationResults(RecordingSession session, ReplayLaunch launch) {
         List<RecordingValidationResult> results = new ArrayList<RecordingValidationResult>();
         List<RecordingStep> sourceSteps = validationSourceSteps(session);
         boolean replayFailed = "failed".equals(launch.getStatus()) || isFinalScreenshotMissing(launch);
         int firstFailedStep = firstFailedReplayStep(launch.getLogText());
+        java.util.Set<Integer> softFailedSteps = softFailedReplaySteps(launch.getLogText());
         if (firstFailedStep <= 0 && "started".equals(launch.getStatus())) {
             firstFailedStep = lastUncompletedStartedReplayStep(launch.getLogText());
         }
@@ -508,11 +577,16 @@ public class RecordingService {
             int resultIndex = step.getStepIndex() == 0 ? i + 1 : step.getStepIndex();
             boolean failed = (firstFailedStep > 0 && resultIndex >= firstFailedStep)
                     || (firstFailedStep <= 0 && replayFailed && i == sourceSteps.size() - 1);
+            failed = failed || softFailedSteps.contains(resultIndex);
+            boolean softFailed = softFailedSteps.contains(resultIndex) && firstFailedStep != resultIndex;
             boolean warning = "warn".equals(step.getStatus());
             String status = failed || "bad".equals(step.getStatus()) ? "failed" : "passed";
             String statusText = failed || "bad".equals(step.getStatus())
                     ? "失败"
                     : warning ? "通过（需关注）" : "通过";
+            if (softFailed) {
+                statusText = "断言失败（不中断）";
+            }
             String screenshotRef = step.getScreenshotRef();
             if (i == sourceSteps.size() - 1 && !isBlank(launch.getFinalScreenshotRef())) {
                 screenshotRef = launch.getFinalScreenshotRef();
@@ -541,6 +615,20 @@ public class RecordingService {
                 .compile("(?m)\\[AITESTPILOT_STEP_FAIL\\]\\s*(\\d+)(?:\\||\\s|$)")
                 .matcher(logText);
         return matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
+    }
+
+    private java.util.Set<Integer> softFailedReplaySteps(String logText) {
+        java.util.Set<Integer> steps = new java.util.HashSet<Integer>();
+        if (isBlank(logText)) {
+            return steps;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?m)\\[AITESTPILOT_STEP_SOFT_FAIL\\]\\s*(\\d+)(?:\\||\\s|$)")
+                .matcher(logText);
+        while (matcher.find()) {
+            steps.add(Integer.parseInt(matcher.group(1)));
+        }
+        return steps;
     }
 
     private int lastUncompletedStartedReplayStep(String logText) {
@@ -585,6 +673,13 @@ public class RecordingService {
                 continue;
             }
             int stepIndex = steps.size() + 1;
+            if ("assert".equals(PlaywrightReplayDrafts.replayActionType(line))
+                    && !isBlank(PlaywrightReplayDrafts.softAssertionLabel(line))) {
+                String label = PlaywrightReplayDrafts.softAssertionLabel(line);
+                steps.add(step(session.getId(), stepIndex, "assert", "断言元素可见：" + label,
+                        label, "", "ok"));
+                continue;
+            }
             if (line.contains("page.goto(")) {
                 steps.add(step(session.getId(), stepIndex, "navigate", "打开页面",
                         defaultText(extractFirstQuotedValue(line), session.getStartUrl()), "", "ok"));
@@ -705,6 +800,7 @@ public class RecordingService {
         copied.setStepCount(source.getStepCount());
         copied.setTestPointCount(source.getTestPointCount());
         copied.setDslScriptId(source.getDslScriptId() == null ? null : "dsl_" + copiedId);
+        copied.setSourceFileName(source.getSourceFileName());
         copied.setRawRecordingDraft(source.getRawRecordingDraft());
         copied.setPytestCode(source.getPytestCode());
         copied.setAiTaskId(source.getAiTaskId());
@@ -772,6 +868,7 @@ public class RecordingService {
             if (session == null || isBlank(session.getId())) {
                 continue;
             }
+            normalizePersistedSession(session);
             sessions.put(session.getId(), session);
             highestSequence = Math.max(highestSequence, recordingSequence(session.getId()));
         }
@@ -792,6 +889,15 @@ public class RecordingService {
 
     private void persistSessions() {
         recordingSessionStore.save(new ArrayList<RecordingSession>(sessions.values()));
+    }
+
+    private void normalizePersistedSession(RecordingSession session) {
+        if (isBlank(session.getSourceFileName())
+                && "manual".equals(session.getRecordingMode())
+                && isBlank(session.getDslScriptId())
+                && defaultText(session.getRecordingName(), "").contains("导入登录录制")) {
+            session.setSourceFileName("login.py");
+        }
     }
 
     private void seed() {
@@ -1579,6 +1685,19 @@ public class RecordingService {
 
     private String defaultText(String value, String fallback) {
         return isBlank(value) ? fallback : value.trim();
+    }
+
+    private String sanitizeSourceFileName(String value) {
+        String normalized = defaultText(value, "");
+        if (normalized.isEmpty()) {
+            return "";
+        }
+        normalized = normalized.replace('\\', '/');
+        int lastSlash = normalized.lastIndexOf('/');
+        if (lastSlash >= 0) {
+            normalized = normalized.substring(lastSlash + 1);
+        }
+        return normalized.replaceAll("[\\r\\n\\t]", "").trim();
     }
 
     private String resolveAppName(String appId) {

@@ -295,6 +295,41 @@ class RecordingServiceTest {
     }
 
     @Test
+    void aiRecordingSessionBindsSelectedAuthStateForDetailValidation() {
+        AuthStateService authStateService = mock(AuthStateService.class);
+        AuthStateProfile profile = new AuthStateProfile();
+        profile.setId("auth_refund_admin");
+        profile.setName("退款审核登录态");
+        profile.setVersion(4);
+        profile.setStatePath("C:\\auth\\refund-admin.json");
+        profile.setSessionStatePath("C:\\auth\\refund-admin-session.json");
+        when(authStateService.requireAvailableArtifact("auth_refund_admin", "app_001", "env_test"))
+                .thenReturn(profile);
+        RecordingService service = new RecordingService(
+                new FakeCodegenLauncher(),
+                new FakeReplayLauncher(),
+                new DataManagementService(),
+                new FakeAiVisionRecordingLauncher(),
+                new AiProviderConfigService(),
+                authStateService
+        );
+        CreateAiRecordingRequest request = new CreateAiRecordingRequest();
+        request.setAppId("app_001");
+        request.setEnvId("env_test");
+        request.setAuthProfileId("auth_refund_admin");
+        request.setBusinessGoal("Use saved auth state to query refund ticket");
+        request.setStartUrl("https://test.shop.com/refund-check");
+        request.setExecutionMode("ai");
+
+        RecordingSession draft = service.createAiRecordingSession(request, "ai_2002");
+
+        assertThat(draft.getAuthProfileId()).isEqualTo("auth_refund_admin");
+        assertThat(draft.getAuthProfileName()).isEqualTo("退款审核登录态");
+        assertThat(draft.getAuthProfileVersion()).isEqualTo(4);
+        verify(authStateService).requireAvailableArtifact("auth_refund_admin", "app_001", "env_test");
+    }
+
+    @Test
     void failedRecordingCanBeRetriedWithPlaywrightCodegen() {
         FakeCodegenLauncher launcher = new FakeCodegenLauncher();
         RecordingService service = new RecordingService(launcher);
@@ -544,6 +579,36 @@ class RecordingServiceTest {
                 .isEqualTo("videos/rec_901/validation_rec_901_video.webm");
         assertThat(replayed.getValidationVideoUrl())
                 .isEqualTo("/artifacts/videos/rec_901/validation_rec_901_video.webm");
+    }
+
+    @Test
+    void replayKeepsRunningAfterSoftAssertionFailure() {
+        PlaywrightReplayLauncher replayLauncher = session -> ReplayLaunch.started(
+                "python target/replay.py",
+                "replay completed",
+                "target/replay.py"
+        ).withFinalScreenshot(
+                "screenshots/rec_901/validation-final.png",
+                "data:image/png;base64,ZmFrZS1wbmc="
+        ).withLogText(
+                "[AITESTPILOT_STEP_PASS] 1|navigate\n"
+                        + "[AITESTPILOT_STEP_SOFT_FAIL] 2|assert|non-blocking assertion failed\n"
+                        + "[AITESTPILOT_STEP_PASS] 3|click\n"
+        );
+        RecordingService service = new RecordingService(new FakeCodegenLauncher(), replayLauncher);
+        service.updateRawRecordingDraft("rec_901", "def test_example(page):\n"
+                + "    page.goto(\"https://test.shop.com/login\")\n"
+                + "    expect(page.get_by_text(\"陈萃祥\")).to_be_visible()\n"
+                + "    page.get_by_role(\"button\", name=\"订单管理\").click()\n");
+
+        RecordingSession replayed = service.replay("rec_901");
+
+        assertThat(replayed.getValidationStatus()).isEqualTo("passed");
+        assertThat(replayed.getValidationMessage()).contains("assertion");
+        assertThat(replayed.getValidationResults())
+                .extracting(RecordingValidationResult::getStatus)
+                .containsExactly("passed", "failed", "passed");
+        assertThat(replayed.getValidationResults().get(1).getActionType()).isEqualTo("assert");
     }
 
     @Test

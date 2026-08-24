@@ -4,6 +4,7 @@ import com.aitestpilot.workbench.common.ApiResponse;
 import com.aitestpilot.workbench.data.DataManagementService;
 import com.aitestpilot.workbench.data.TestApplication;
 import com.aitestpilot.workbench.security.ApplicationScopeGuard;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,12 +31,12 @@ public class ReportController {
         this.applicationScopeGuard = applicationScopeGuard;
     }
 
-    @GetMapping("/overview")
-    public ApiResponse<ReportOverview> overview(@RequestParam(required = false) String dateRange,
-                                                @RequestParam(required = false) String appId,
-                                                @RequestParam(required = false) String envId,
-                                                @RequestParam(required = false) String scenarioId,
-                                                @RequestParam(required = false) String status) {
+    @GetMapping(value = "/overview", produces = "application/json;charset=UTF-8")
+    public ApiResponse<ReportOverview> overview(@RequestParam(value = "dateRange", required = false) String dateRange,
+                                                @RequestParam(value = "appId", required = false) String appId,
+                                                @RequestParam(value = "envId", required = false) String envId,
+                                                @RequestParam(value = "scenarioId", required = false) String scenarioId,
+                                                @RequestParam(value = "status", required = false) String status) {
         List<String> applicationIds = reportApplicationIds(appId);
         ReportOverview overview = reportService.overview(dateRange, appId, envId, scenarioId, status, applicationIds);
         if (overview.filterOptions != null) {
@@ -44,27 +45,49 @@ public class ReportController {
         return ApiResponse.ok(overview);
     }
 
-    @GetMapping("/trends")
-    public ApiResponse<ReportTrendSummary> trends(@RequestParam(required = false) String dateRange,
-                                                  @RequestParam(required = false) String appId,
-                                                  @RequestParam(required = false) String envId,
-                                                  @RequestParam(required = false) String scenarioId,
-                                                  @RequestParam(required = false) String status) {
+    @GetMapping(value = "/trends", produces = "application/json;charset=UTF-8")
+    public ApiResponse<ReportTrendSummary> trends(@RequestParam(value = "dateRange", required = false) String dateRange,
+                                                  @RequestParam(value = "appId", required = false) String appId,
+                                                  @RequestParam(value = "envId", required = false) String envId,
+                                                  @RequestParam(value = "scenarioId", required = false) String scenarioId,
+                                                  @RequestParam(value = "status", required = false) String status) {
         return ApiResponse.ok(reportService.trends(dateRange, appId, envId, scenarioId, status,
                 reportApplicationIds(appId)));
     }
 
-    @GetMapping("/failures")
-    public ApiResponse<ReportFailureSummary> failures(@RequestParam(required = false) String dateRange,
-                                                      @RequestParam(required = false) String appId,
-                                                      @RequestParam(required = false) String envId,
-                                                      @RequestParam(required = false) String scenarioId,
-                                                      @RequestParam(required = false) String status) {
+    @GetMapping(value = "/failures", produces = "application/json;charset=UTF-8")
+    public ApiResponse<ReportFailureSummary> failures(@RequestParam(value = "dateRange", required = false) String dateRange,
+                                                      @RequestParam(value = "appId", required = false) String appId,
+                                                      @RequestParam(value = "envId", required = false) String envId,
+                                                      @RequestParam(value = "scenarioId", required = false) String scenarioId,
+                                                      @RequestParam(value = "status", required = false) String status) {
         return ApiResponse.ok(reportService.failures(dateRange, appId, envId, scenarioId, status,
                 reportApplicationIds(appId)));
     }
 
-    @PostMapping("/export")
+    @GetMapping(value = "/list", produces = "application/json;charset=UTF-8")
+    public ApiResponse<ReportListSummary> list(@RequestParam(value = "appId", required = false) String appId,
+                                               @RequestParam(value = "envId", required = false) String envId,
+                                               @RequestParam(value = "scenarioId", required = false) String scenarioId,
+                                               @RequestParam(value = "status", required = false) String status) {
+        ReportListSummary summary = reportService.listReports(appId, envId, scenarioId, status,
+                reportApplicationIds(appId));
+        if (summary.filterOptions != null) {
+            summary.filterOptions.appOptions = scopedApplicationOptions(summary.filterOptions.appOptions);
+        }
+        return ApiResponse.ok(summary);
+    }
+
+    @GetMapping(value = "/{reportId}", produces = "application/json;charset=UTF-8")
+    public ApiResponse<AllureReportDetail> detail(@PathVariable("reportId") String reportId) {
+        AllureReportDetail detail = reportService.detail(reportId);
+        if (applicationScopeGuard.isSecurityEnabled() && detail != null && detail.appId != null) {
+            applicationScopeGuard.requireAccess(detail.appId);
+        }
+        return ApiResponse.ok(detail);
+    }
+
+    @PostMapping(value = "/export", produces = "application/json;charset=UTF-8")
     public ApiResponse<ReportExportResult> export(@RequestBody(required = false) ReportExportRequest request) {
         reportApplicationIds(request == null ? null : request.appId);
         return ApiResponse.ok(reportService.export(request));

@@ -105,6 +105,14 @@ test('recording center exposes import and AI recording workflows', async () => {
   assert.doesNotMatch(source, /<button class="btn" type="button" disabled>AI 录制<\/button>/);
 });
 
+test('recording list shows imported script filename as the artifact when no DSL exists', async () => {
+  const source = await readFile(appVuePath, 'utf8');
+
+  assert.match(source, /function recordingArtifactLabel\(recording\)/);
+  assert.match(source, /recording\.sourceFileName/);
+  assert.match(source, /recordingArtifactLabel\(recording\)/);
+});
+
 test('global modal backdrops do not close when users click outside the dialog', async () => {
   const source = await readFile(appVuePath, 'utf8');
 
@@ -121,6 +129,15 @@ test('manual recording can select a reusable authentication precondition', async
   assert.match(source, /v-model="manualForm\.authProfileId"/);
   assert.match(source, /不使用登录态/);
   assert.match(source, /v-for="profile in recordingAuthProfileOptions"/);
+});
+
+test('AI recording can select a reusable authentication precondition', async () => {
+  const source = await readFile(appVuePath, 'utf8');
+
+  assert.match(source, /const aiRecordingAuthProfileOptions = computed/);
+  assert.match(source, /v-model="aiForm\.authProfileId"/);
+  assert.match(source, /v-for="profile in aiRecordingAuthProfileOptions"/);
+  assert.match(source, /resetAiAuthProfileSelection/);
 });
 
 test('selected navigation items and recording conversion controls stay hidden', async () => {

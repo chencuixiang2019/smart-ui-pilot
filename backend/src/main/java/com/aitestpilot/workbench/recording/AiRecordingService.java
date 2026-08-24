@@ -41,6 +41,9 @@ public class AiRecordingService {
         task.setEnvId(request.getEnvId());
         task.setBusinessGoal(request.getBusinessGoal().trim());
         task.setStartUrl(request.getStartUrl().trim());
+        task.setAuthProfileId(session.getAuthProfileId());
+        task.setAuthProfileName(session.getAuthProfileName());
+        task.setAuthProfileVersion(session.getAuthProfileVersion());
         task.setNaturalLanguageScript(defaultText(request.getNaturalLanguageScript(), request.getBusinessGoal()));
         task.setNaturalLanguageScriptYaml(defaultText(request.getNaturalLanguageScriptYaml(), ""));
         task.setExecutionMode(defaultText(request.getExecutionMode(), "ai"));

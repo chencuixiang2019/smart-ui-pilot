@@ -8,6 +8,7 @@ import {
   createAiRecording,
   deleteRecording,
   applyScriptAssistantPatchApi,
+  buildAiRecordingCreatePayload,
   fetchAiProviderConfig,
   fetchRecordingCenter,
   importRecordingDraft,
@@ -177,6 +178,7 @@ test('importRecordingDraft creates a script review asset from saved raw draft', 
         data: {
           id: 'rec_imported',
           status: 'script_review',
+          sourceFileName: options.body && JSON.parse(options.body).sourceFileName,
           rawRecordingDraft: options.body && JSON.parse(options.body).rawRecordingDraft,
           scriptConfirmed: false
         }
@@ -190,14 +192,17 @@ test('importRecordingDraft creates a script review asset from saved raw draft', 
     recordingName: '导入登录录制',
     startUrl: 'https://test.shop.com/login',
     browserType: 'chromium',
+    sourceFileName: 'login.py',
     rawRecordingDraft: 'from playwright.sync_api import Page\n\ndef test_example(page: Page):\n    page.goto("https://test.shop.com/login")\n'
   }, fetcher);
 
   assert.equal(imported.status, 'script_review');
   assert.equal(imported.scriptConfirmed, false);
+  assert.equal(imported.sourceFileName, 'login.py');
   assert.match(imported.rawRecordingDraft, /def test_example/);
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].url, '/api/recordings/import');
+  assert.equal(calls[0].body.sourceFileName, 'login.py');
 });
 
 test('runAiRecordingMvpFlow follows the detailed design AI recording loop', async () => {
@@ -326,6 +331,80 @@ test('createAiRecording sends imported natural language YAML to AI recording end
   assert.equal(requestBody.executionMode, 'ai');
   assert.equal(requestBody.aiApiEndpoint, 'https://api.example.com/v1/chat/completions');
   assert.equal(requestBody.aiApiToken, 'sk-test-token');
+});
+
+test('createAiRecording sends selected authentication precondition to AI recording endpoint', async () => {
+  let requestBody;
+  const fetcher = async (url, options = {}) => {
+    requestBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          aiTaskId: 'ai_2005',
+          recordingId: 'rec_1005',
+          status: 'created',
+          authProfileId: requestBody.authProfileId
+        }
+      })
+    };
+  };
+
+  const task = await createAiRecording({
+    appId: 'app_001',
+    envId: 'env_test',
+    authProfileId: 'auth_refund_admin',
+    businessGoal: '使用已保存登录态进入退款审核页面',
+    startUrl: 'https://tktest.laiu8.cn/#/refund-check',
+    aiApiEndpoint: 'https://api.example.com/v1/chat/completions'
+  }, fetcher);
+
+  assert.equal(task.authProfileId, 'auth_refund_admin');
+  assert.equal(requestBody.authProfileId, 'auth_refund_admin');
+});
+
+test('createAiRecording normalizes empty YAML token fields before posting', async () => {
+  let requestBody;
+  const fetcher = async (url, options = {}) => {
+    requestBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          aiTaskId: 'ai_2004',
+          recordingId: 'rec_1004',
+          status: 'created'
+        }
+      })
+    };
+  };
+
+  await createAiRecording({
+    appId: 'app_001',
+    envId: 'env_test',
+    businessGoal: '导入 YAML 后执行 AI 录制',
+    startUrl: 'https://tktest.laiu8.cn/#/login',
+    aiApiEndpoint: 'https://api.example.com/v1/chat/completions',
+    aiApiToken: []
+  }, fetcher);
+
+  assert.equal(requestBody.aiApiToken, '');
+});
+
+test('AI recording create payload rejects page URLs used as AI API endpoints', () => {
+  assert.throws(
+    () => buildAiRecordingCreatePayload({
+      appId: 'app_001',
+      envId: 'env_test',
+      businessGoal: '导入 YAML 后执行 AI 录制',
+      startUrl: 'https://tktest.laiu8.cn/#/login',
+      aiApiEndpoint: 'https://tktest.laiu8.cn/#/refund-check',
+      aiApiToken: ''
+    }),
+    /AI API 地址不能填写被测页面地址/
+  );
 });
 
 test('startRecording calls the existing lifecycle start endpoint', async () => {

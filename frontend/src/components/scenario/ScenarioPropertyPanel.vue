@@ -19,6 +19,7 @@ watch(() => props.node?.id, () => {
 
 const nodeType = computed(() => props.node?.data?.nodeType || '');
 const config = computed(() => props.node?.data?.config || {});
+const currentRecordingId = computed(() => String(config.value.recordingId || ''));
 const eligibleRecordings = computed(() => props.availableRecordings.filter((recording) => {
   const eligible = recording.scriptConfirmed && !recording.demoData;
   const keyword = recordingSearch.value.trim().toLowerCase();
@@ -29,6 +30,8 @@ const eligibleRecordings = computed(() => props.availableRecordings.filter((reco
     .some((value) => String(value).toLowerCase().includes(keyword));
 }));
 const selectedRecording = computed(() => props.availableRecordings.find((item) => item.id === config.value.recordingId));
+const switchableRecordingCount = computed(() => eligibleRecordings.value
+  .filter((recording) => !isCurrentRecording(recording)).length);
 const nodeLogs = computed(() => props.runLogs.filter((log) => log.nodeId === props.node?.id));
 
 function updateData(changes) {
@@ -44,7 +47,12 @@ function updateConfig(key, value) {
   updateData({ config: { ...config.value, [key]: value } });
 }
 
+function isCurrentRecording(recording) {
+  return String(recording?.id || '') === currentRecordingId.value;
+}
+
 function selectRecording(recording) {
+  if (isCurrentRecording(recording)) return;
   updateData({
     name: recording.name,
     description: `${recording.appName || '-'} · ${recording.envName || '-'}`,
@@ -56,6 +64,7 @@ function selectRecording(recording) {
       stepCount: recording.stepCount
     }
   });
+  recordingSearch.value = '';
 }
 </script>
 
@@ -97,12 +106,18 @@ function selectRecording(recording) {
           <span>选择录制脚本</span>
           <input v-model.trim="recordingSearch" placeholder="搜索任务名称、应用或环境">
         </label>
+        <div class="scenario-v2-recording-list-head">
+          <span>候选录制脚本</span>
+          <small>可切换脚本 {{ switchableRecordingCount }} 个</small>
+        </div>
         <div class="scenario-v2-recording-list">
           <button
             v-for="recording in eligibleRecordings"
             :key="recording.id"
             type="button"
-            :class="{ active: config.recordingId === recording.id }"
+            :aria-current="isCurrentRecording(recording) ? 'true' : undefined"
+            :class="{ active: isCurrentRecording(recording) }"
+            :disabled="isCurrentRecording(recording)"
             @click="selectRecording(recording)"
           >
             <span>
@@ -111,10 +126,11 @@ function selectRecording(recording) {
             </span>
             <span>
               <em>{{ recording.recordingMode === 'ai' ? 'AI' : '手动' }}</em>
-              <small>{{ recording.stepCount }} 步</small>
+              <small>{{ isCurrentRecording(recording) ? '当前使用' : '点击切换' }} · {{ recording.stepCount }} 步</small>
             </span>
           </button>
           <div v-if="!eligibleRecordings.length" class="scenario-v2-recording-empty">没有符合条件的录制任务</div>
+          <div v-else-if="!switchableRecordingCount" class="scenario-v2-recording-empty compact">当前筛选下没有其他可切换脚本</div>
         </div>
         <div v-if="selectedRecording" class="scenario-v2-selected-recording">
           <strong>{{ selectedRecording.name }}</strong>

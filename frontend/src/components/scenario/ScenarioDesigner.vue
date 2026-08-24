@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import {
   createScenarioModule,
   copyScenario,
@@ -53,6 +53,7 @@ const emit = defineEmits(['open-recording', 'open-data-management']);
 const designer = ref(fallbackScenarioDesigner);
 const viewMode = ref('modules');
 const selectedModuleId = ref('automation');
+const defaultModuleScenarioId = ref('');
 const selectedScenario = ref(null);
 const nodes = ref([]);
 const edges = ref([]);
@@ -63,6 +64,9 @@ const locked = ref(false);
 const propertyOpen = ref(true);
 const logsOpen = ref(false);
 const dirty = ref(false);
+const renameDraft = ref('');
+const renamingScenario = ref(false);
+const scenarioNameInput = ref(null);
 const busy = ref(false);
 const loading = ref(true);
 const error = ref('');
@@ -109,6 +113,8 @@ function requireManagePermission() {
 }
 
 function applyScenario(scenario) {
+  renamingScenario.value = false;
+  renameDraft.value = '';
   selectedScenario.value = JSON.parse(JSON.stringify(scenario));
   nodes.value = toFlowNodes(scenario?.nodes || []);
   edges.value = toFlowEdges(scenario?.edges || []);
@@ -126,6 +132,40 @@ function syncScenarioList(scenario) {
   const index = items.findIndex((item) => item.id === scenario.id);
   if (index >= 0) items.splice(index, 1, JSON.parse(JSON.stringify(scenario)));
   else items.unshift(JSON.parse(JSON.stringify(scenario)));
+}
+
+function startScenarioRename() {
+  if (!requireManagePermission()) return;
+  if (!selectedScenario.value || busy.value) return;
+  error.value = '';
+  renameDraft.value = selectedScenario.value.name || '';
+  renamingScenario.value = true;
+  nextTick(() => {
+    scenarioNameInput.value?.focus?.();
+    scenarioNameInput.value?.select?.();
+  });
+}
+
+function confirmScenarioRename() {
+  if (!renamingScenario.value || !selectedScenario.value) return;
+  const nextName = renameDraft.value.trim();
+  if (!nextName) {
+    error.value = '场景名称不能为空。';
+    cancelScenarioRename();
+    return;
+  }
+  if (nextName !== selectedScenario.value.name) {
+    selectedScenario.value.name = nextName;
+    syncScenarioList(selectedScenario.value);
+    dirty.value = true;
+    message.value = '场景名称已修改，请保存场景。';
+  }
+  renamingScenario.value = false;
+}
+
+function cancelScenarioRename() {
+  renamingScenario.value = false;
+  renameDraft.value = selectedScenario.value?.name || '';
 }
 
 async function loadDataOptions() {
@@ -252,7 +292,9 @@ async function runCurrent() {
     runLogs.value = result.runLogs?.length ? result.runLogs : await fetchScenarioRunLogs(result.id);
     logsOpen.value = true;
     pathMode.value = 'final';
-    message.value = `执行任务 ${result.executionTaskId} 已创建，节点正在等待执行中心调度。`;
+    message.value = result.runStatus === 'failed'
+      ? `执行任务 ${result.executionTaskId} 执行失败，请查看节点日志。`
+      : `执行任务 ${result.executionTaskId} 执行完成，结果已同步到执行中心。`;
   } catch (cause) {
     let runError = cause.message || '运行场景失败，请先处理校验问题。';
     try {
@@ -382,8 +424,29 @@ async function confirmDelete() {
   }
 }
 
-function openModule(moduleId) {
+async function deleteScenarioFromModule(scenario) {
+  if (!requireManagePermission()) return;
+  if (!scenario?.id || busy.value) return;
+  busy.value = true;
+  error.value = '';
+  message.value = '';
+  try {
+    const summary = await deleteScenario(scenario.id);
+    designer.value = { ...designer.value, ...summary };
+    if (selectedScenario.value?.id === scenario.id) clearEditor();
+    if (defaultModuleScenarioId.value === scenario.id) defaultModuleScenarioId.value = '';
+    message.value = `场景“${scenario.name || scenario.id}”已删除。`;
+  } catch (cause) {
+    error.value = cause.message || '删除场景失败。';
+  } finally {
+    busy.value = false;
+  }
+}
+
+function openModule(moduleId, scenarioId = '') {
   selectedModuleId.value = moduleId;
+  const module = scenarioModules.value.find((item) => item.id === moduleId);
+  defaultModuleScenarioId.value = scenarioId || module?.scenarios?.[0]?.id || '';
   message.value = '';
   error.value = '';
   viewMode.value = 'module-detail';
@@ -399,6 +462,7 @@ function openCreateEntry() {
 function returnToModules() {
   message.value = '';
   error.value = '';
+  defaultModuleScenarioId.value = '';
   viewMode.value = 'modules';
 }
 
@@ -406,12 +470,16 @@ async function returnToModuleDetail() {
   if (busy.value) return;
   if (dirty.value && !await saveCurrent(true)) return;
   selectedModuleId.value = selectedScenario.value?.moduleId || selectedModuleId.value || 'automation';
+  const module = scenarioModules.value.find((item) => item.id === selectedModuleId.value);
+  defaultModuleScenarioId.value = module?.scenarios?.[0]?.id || '';
   clearEditor();
   message.value = '';
   viewMode.value = 'module-detail';
 }
 
 function clearEditor() {
+  renamingScenario.value = false;
+  renameDraft.value = '';
   selectedScenario.value = null;
   nodes.value = [];
   edges.value = [];
@@ -600,6 +668,7 @@ onMounted(loadDesigner);
     <ScenarioModuleCatalog
       :can-manage="canManage"
       :modules="scenarioModules"
+      @delete-scenario="deleteScenarioFromModule"
       @open-create="openCreateEntry"
       @open-module="openModule"
     />
@@ -613,9 +682,11 @@ onMounted(loadDesigner);
       :available-recordings="designer.availableRecordings"
       :busy="busy"
       :can-manage="canManage"
+      :initial-scenario-id="defaultModuleScenarioId"
       :module="selectedModule"
       @back="returnToModules"
       @create-scenario="createDraft"
+      @delete-scenario="deleteScenarioFromModule"
       @import-script="importScriptCase"
       @open-recording="emit('open-recording')"
       @open-scenario="selectScenario"
@@ -625,16 +696,37 @@ onMounted(loadDesigner);
   <section v-else-if="viewMode === 'editor'" class="scenario-designer-v2">
     <div class="scenario-v2-tabs">
       <button class="scenario-v2-back-tab" type="button" title="返回资源目录" :disabled="busy" @click="returnToModuleDetail">‹ 返回资源目录</button>
-      <button v-if="selectedScenario" class="active" type="button">
-        <span>⌘</span>{{ selectedScenario.name }}<i v-if="dirty"></i>
-      </button>
+      <div
+        v-if="selectedScenario"
+        class="active scenario-v2-tab-name"
+        role="button"
+        tabindex="0"
+        title="重命名场景"
+        @click="startScenarioRename"
+        @keydown.enter.prevent="startScenarioRename"
+      >
+        <span>⌘</span>
+        <input
+          v-if="renamingScenario"
+          ref="scenarioNameInput"
+          v-model.trim="renameDraft"
+          class="scenario-v2-name-editor"
+          type="text"
+          @blur="confirmScenarioRename"
+          @click.stop
+          @keydown.enter.prevent="confirmScenarioRename"
+          @keydown.esc.prevent="cancelScenarioRename"
+        >
+        <strong v-else>{{ selectedScenario.name }}</strong>
+        <i v-if="dirty"></i>
+      </div>
       <button class="scenario-v2-add-tab" type="button" title="新建场景" :disabled="busy || !canManage" @click="createDraft">+</button>
     </div>
 
     <header class="scenario-v2-toolbar">
       <div class="scenario-v2-title">
         <span class="scenario-v2-title-icon">⌘</span>
-        <strong>{{ selectedScenario?.name || '场景编排' }}</strong>
+        <strong title="重命名场景" @click="startScenarioRename">{{ selectedScenario?.name || '场景编排' }}</strong>
         <span class="scenario-v2-status">{{ scenarioStatus }}</span>
         <small>{{ nodes.length }} 节点</small>
         <span

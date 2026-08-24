@@ -7,6 +7,7 @@ public class ImportRecordingRequest {
     private String recordingName;
     private String startUrl;
     private String browserType;
+    private String sourceFileName;
     private String rawRecordingDraft;
 
     public String getAppId() {
@@ -47,6 +48,14 @@ public class ImportRecordingRequest {
 
     public void setBrowserType(String browserType) {
         this.browserType = browserType;
+    }
+
+    public String getSourceFileName() {
+        return sourceFileName;
+    }
+
+    public void setSourceFileName(String sourceFileName) {
+        this.sourceFileName = sourceFileName;
     }
 
     public String getRawRecordingDraft() {

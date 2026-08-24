@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   exportReport,
   fallbackReportCenter,
+  fetchReportDetail,
   fetchReportFailures,
+  fetchReportList,
   fetchReportOverview,
   fetchReportTrends
 } from '../src/services/reportApi.js';
@@ -59,13 +61,17 @@ test('report API actions call detailed design endpoints', async () => {
   await fetchReportOverview({ dateRange: 'last7days', appId: 'app_shop' }, fetcher);
   await fetchReportTrends({ dateRange: 'last7days' }, fetcher);
   await fetchReportFailures({ status: 'failed' }, fetcher);
+  await fetchReportList({ appId: 'app_001', status: 'success' }, fetcher);
+  await fetchReportDetail('report_order_checkout', fetcher);
   await exportReport({ format: 'pdf', dateRange: 'last7days' }, fetcher);
 
   assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [
     'GET /api/reports/overview?dateRange=last7days&appId=app_shop',
     'GET /api/reports/trends?dateRange=last7days',
     'GET /api/reports/failures?status=failed',
+    'GET /api/reports/list?appId=app_001&status=success',
+    'GET /api/reports/report_order_checkout',
     'POST /api/reports/export'
   ]);
-  assert.equal(calls[3].body.format, 'pdf');
+  assert.equal(calls[5].body.format, 'pdf');
 });

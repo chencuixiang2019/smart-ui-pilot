@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { groupConfirmedRecordings } from '../../services/scenarioModules.js';
 
 const props = defineProps({
@@ -12,12 +12,14 @@ const props = defineProps({
     default: () => []
   },
   busy: Boolean,
-  canManage: { type: Boolean, default: false }
+  canManage: { type: Boolean, default: false },
+  initialScenarioId: { type: String, default: '' }
 });
 
-const emit = defineEmits(['back', 'create-scenario', 'import-script', 'open-scenario', 'open-recording']);
+const emit = defineEmits(['back', 'create-scenario', 'delete-scenario', 'import-script', 'open-scenario', 'open-recording']);
 const activeTab = ref('resources');
 const searchText = ref('');
+const selectedScenarioId = ref('');
 const selectedRecordingId = ref('');
 const collapsedSystems = ref({});
 const addMenuOpen = ref(false);
@@ -30,6 +32,11 @@ const confirmedRecordingCount = computed(() => groupConfirmedRecordings(props.av
 const selectedRecording = computed(() => props.availableRecordings.find((recording) => {
   return recording.id === selectedRecordingId.value && recording.scriptConfirmed;
 }) || null);
+const selectedScenario = computed(() => {
+  return (props.module.scenarios || []).find((scenario) => scenario.id === selectedScenarioId.value)
+    || props.module.scenarios?.[0]
+    || null;
+});
 
 const executionRecords = computed(() => {
   const keyword = searchText.value.trim().toLowerCase();
@@ -47,6 +54,16 @@ function createScenario(recording = null) {
   if (!props.canManage) return;
   addMenuOpen.value = false;
   emit('create-scenario', recording);
+}
+
+function syncDefaultScenarioSelection() {
+  selectedScenarioId.value = props.initialScenarioId || props.module.scenarios?.[0]?.id || '';
+  selectedRecordingId.value = '';
+}
+
+function selectModuleScenario(scenario) {
+  selectedScenarioId.value = scenario.id;
+  selectedRecordingId.value = '';
 }
 
 function chooseScriptFile() {
@@ -76,6 +93,7 @@ function recordingModeLabel(mode) {
 
 onMounted(() => document.addEventListener('click', closeAddMenu));
 onBeforeUnmount(() => document.removeEventListener('click', closeAddMenu));
+watch(() => [props.module.id, props.initialScenarioId, props.module.scenarios?.length], syncDefaultScenarioSelection, { immediate: true });
 </script>
 
 <template>
@@ -113,6 +131,19 @@ onBeforeUnmount(() => document.removeEventListener('click', closeAddMenu));
           <strong>{{ module.label }}</strong>
           <small>{{ module.description }}</small>
         </div>
+      </div>
+
+      <div v-if="module.scenarios?.length" class="scenario-module-scene-list">
+        <button
+          v-for="scenario in module.scenarios"
+          :key="scenario.id"
+          type="button"
+          :class="{ active: selectedScenario?.id === scenario.id }"
+          @click="selectModuleScenario(scenario)"
+        >
+          <span>{{ scenario.name }}</span>
+          <small>{{ scenario.status === 'published' ? '已发布' : '草稿' }}</small>
+        </button>
       </div>
 
       <div class="scenario-module-tabs" role="tablist" aria-label="模块内容">
@@ -174,7 +205,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeAddMenu));
       </div>
     </aside>
 
-    <main class="scenario-module-empty-stage" :class="{ 'has-selection': selectedRecording }">
+    <main class="scenario-module-empty-stage" :class="{ 'has-selection': selectedRecording || selectedScenario }">
       <article v-if="selectedRecording" class="scenario-recording-preview">
         <header>
           <span class="scenario-recording-preview-icon" aria-hidden="true">R</span>
@@ -206,6 +237,43 @@ onBeforeUnmount(() => document.removeEventListener('click', closeAddMenu));
             title="基于当前已确认脚本创建场景"
             @click="createScenario(selectedRecording)"
           >基于此脚本新建场景</button>
+        </footer>
+      </article>
+      <article v-else-if="selectedScenario" class="scenario-module-scenario-preview">
+        <header>
+          <span class="scenario-recording-preview-icon" aria-hidden="true">S</span>
+          <div>
+            <small>当前模块场景</small>
+            <h2>{{ selectedScenario.name }}</h2>
+            <p>{{ selectedScenario.description || selectedScenario.validationSummary || '暂无场景说明' }}</p>
+          </div>
+          <span class="scenario-recording-validation" :data-status="selectedScenario.status">
+            {{ selectedScenario.status === 'published' ? '已发布' : '草稿' }}
+          </span>
+        </header>
+        <dl>
+          <div><dt>节点数量</dt><dd>{{ selectedScenario.nodes?.length || 0 }} 个</dd></div>
+          <div><dt>连线数量</dt><dd>{{ selectedScenario.edges?.length || 0 }} 条</dd></div>
+          <div><dt>执行环境</dt><dd>{{ selectedScenario.envId || '-' }}</dd></div>
+          <div><dt>最近运行</dt><dd>{{ selectedScenario.executionTaskId || selectedScenario.updatedAt || '-' }}</dd></div>
+        </dl>
+        <div class="scenario-module-scenario-steps">
+          <strong>流程节点</strong>
+          <span v-for="node in (selectedScenario.nodes || []).slice(0, 6)" :key="node.id">
+            {{ node.name || node.type }}
+          </span>
+          <em v-if="!(selectedScenario.nodes || []).length">暂无节点</em>
+        </div>
+        <footer>
+          <button type="button" @click="emit('open-scenario', selectedScenario)">打开编辑</button>
+          <button
+            v-if="canManage"
+            class="danger"
+            type="button"
+            :disabled="busy"
+            title="删除场景"
+            @click="emit('delete-scenario', selectedScenario)"
+          >删除场景</button>
         </footer>
       </article>
       <button v-else type="button" :disabled="busy || !canManage" @click="createScenario()">

@@ -33,6 +33,8 @@ public class ExecutionTask {
     private String reportId;
     private String failureReason;
     private String screenshot;
+    private String videoPath;
+    private String videoUrl;
     private List<ExecutionStep> steps;
     private List<ExecutionLog> logs;
 
@@ -269,6 +271,22 @@ public class ExecutionTask {
 
     public void setScreenshot(String screenshot) {
         this.screenshot = screenshot;
+    }
+
+    public String getVideoPath() {
+        return videoPath;
+    }
+
+    public void setVideoPath(String videoPath) {
+        this.videoPath = videoPath;
+    }
+
+    public String getVideoUrl() {
+        return videoUrl;
+    }
+
+    public void setVideoUrl(String videoUrl) {
+        this.videoUrl = videoUrl;
     }
 
     public List<ExecutionStep> getSteps() {

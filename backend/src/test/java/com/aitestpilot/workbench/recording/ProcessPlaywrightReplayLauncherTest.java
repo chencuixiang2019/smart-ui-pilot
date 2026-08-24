@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -239,6 +240,38 @@ class ProcessPlaywrightReplayLauncherTest {
     }
 
     @Test
+    void writeReplayScriptMapsWrappedSoftAssertionToOriginalRawStep() throws Exception {
+        File targetDir = new File("target/test-replay-soft-assertion");
+        assertThat(targetDir.mkdirs() || targetDir.exists()).isTrue();
+        File scriptFile = new File(targetDir, "replay-rec_soft_assertion.py");
+        File screenshotFile = new File(targetDir, "validation-final.png");
+        RecordingSession session = new RecordingSession();
+        session.setId("rec_soft_assertion");
+        session.setRawRecordingDraft(
+                "from playwright.sync_api import Page\n\n"
+                        + "def test_example(page: Page) -> None:\n"
+                        + "    page.goto(\"https://test.shop.com/login\")\n"
+                        + "    page.get_by_role(\"button\", name=\"陈萃祥 \uE6DF\").click()\n"
+                        + "    page.get_by_role(\"button\", name=\"订单管理\").click()\n"
+        );
+
+        Method writeReplayScript = ProcessPlaywrightReplayLauncher.class
+                .getDeclaredMethod("writeReplayScript", File.class, RecordingSession.class, File.class);
+        writeReplayScript.setAccessible(true);
+        writeReplayScript.invoke(new ProcessPlaywrightReplayLauncher(), scriptFile, session, screenshotFile);
+
+        String script = new String(Files.readAllBytes(scriptFile.toPath()), StandardCharsets.UTF_8);
+
+        assertThat(script).contains("def aitestpilot_current_step_marker():");
+        assertThat(script).contains("frame.f_code.co_filename == RAW_SCRIPT_FILENAME");
+        assertThat(script).contains("marker = aitestpilot_current_step_marker()");
+        assertThat(script).contains("AITESTPILOT_STEP_LINES = {4: \"1|navigate\", 5: \"2|assert\", 6: \"3|click\"}");
+        String rawReplayDraft = decodeRawRecordingDraft(script);
+        assertThat(rawReplayDraft).contains("aitestpilot_assert_visible(lambda: page.get_by_role(\"button\", name=re.compile(re.escape(\"陈萃祥\"))), \"陈萃祥\")");
+        assertThat(rawReplayDraft).doesNotContain("name=\"陈萃祥 \uE6DF\").click()");
+    }
+
+    @Test
     void writeReplayScriptMapsRawStepsAndChecksLoginStateAfterSubmit() throws Exception {
         File targetDir = new File("target/test-replay-login-state");
         assertThat(targetDir.mkdirs() || targetDir.exists()).isTrue();
@@ -350,5 +383,14 @@ class ProcessPlaywrightReplayLauncherTest {
 
     private String pyString(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private String decodeRawRecordingDraft(String script) {
+        String prefix = "RAW_RECORDING_DRAFT_B64 = \"";
+        int start = script.indexOf(prefix);
+        assertThat(start).isGreaterThanOrEqualTo(0);
+        int end = script.indexOf("\"", start + prefix.length());
+        assertThat(end).isGreaterThan(start);
+        return new String(Base64.getDecoder().decode(script.substring(start + prefix.length(), end)), StandardCharsets.UTF_8);
     }
 }

@@ -3,7 +3,10 @@ package com.aitestpilot.workbench.scenario;
 import com.aitestpilot.workbench.AiTestPilotWorkbenchApplication;
 import com.aitestpilot.workbench.authstate.AuthStateProfile;
 import com.aitestpilot.workbench.authstate.AuthStateService;
+import com.aitestpilot.workbench.recording.PlaywrightReplayLauncher;
 import com.aitestpilot.workbench.recording.RecordingService;
+import com.aitestpilot.workbench.recording.RecordingSession;
+import com.aitestpilot.workbench.recording.ReplayLaunch;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -13,9 +16,14 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.annotation.DirtiesContext;
 
+import java.lang.reflect.Method;
+
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -28,7 +36,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(classes = AiTestPilotWorkbenchApplication.class)
+@SpringBootTest(
+        classes = AiTestPilotWorkbenchApplication.class,
+        properties = "aitestpilot.recordings.persistence.enabled=false"
+)
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ScenarioControllerTest {
@@ -39,11 +50,37 @@ class ScenarioControllerTest {
     @Autowired
     private RecordingService recordingService;
 
+    @Autowired
+    private ScenarioService scenarioService;
+
     @MockBean
     private AuthStateService authStateService;
 
+    @MockBean
+    private PlaywrightReplayLauncher replayLauncher;
+
+    private ReplayLaunch replayPassed(RecordingSession session) {
+        return ReplayLaunch.started("pytest " + session.getId(), "回放通过", "run/" + session.getId() + ".py")
+                .withFinalScreenshot("screenshots/" + session.getId() + "/final.png",
+                        "data:image/png;base64,ZmFrZQ==")
+                .withVideoPath("videos/" + session.getId() + "/validation.webm")
+                .withLogText("[AITESTPILOT_STEP_PASS] 1|navigate|打开页面|0.4s");
+    }
+
+    private ReplayLaunch replayFailed(RecordingSession session) {
+        return ReplayLaunch.started("pytest " + session.getId(), "回放失败", "run/" + session.getId() + ".py")
+                .withFinalScreenshot("screenshots/" + session.getId() + "/failed.png",
+                        "data:image/png;base64,ZmFrZQ==")
+                .withVideoPath("videos/" + session.getId() + "/validation-failed.webm")
+                .withLogText("[AITESTPILOT_STEP_FAIL] 1|navigate|打开页面|0.4s");
+    }
+
     @Test
-    void runReturnsConcreteValidationProblemsForDisconnectedScenario() throws Exception {
+    void runExecutesDisconnectedCaseNodesAsSerialSuiteItems() throws Exception {
+        recordingService.get("rec_901").setDemoData(false);
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation ->
+                replayPassed(invocation.getArgument(0)));
+
         String created = mockMvc.perform(post("/api/scenarios")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"断线场景\",\"appId\":\"app_001\",\"envId\":\"env_test\","
@@ -60,14 +97,19 @@ class ScenarioControllerTest {
         mockMvc.perform(post("/api/scenarios/" + id + "/run")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"envId\":\"env_test\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value(containsString("场景校验未通过")))
-                .andExpect(jsonPath("$.message").value(containsString("搜索工单 是孤立节点")));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runStatus").value("success"))
+                .andExpect(jsonPath("$.data.runLogs", hasSize(3)))
+                .andExpect(jsonPath("$.data.runLogs[0].nodeId").value("node_start"))
+                .andExpect(jsonPath("$.data.runLogs[1].nodeId").value("node_search"))
+                .andExpect(jsonPath("$.data.runLogs[2].nodeId").value("node_end"));
     }
 
     @Test
     void scenarioUsesOneAuthenticationPreconditionBeforeQueueingAllNodes() throws Exception {
         recordingService.get("rec_901").setDemoData(false);
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation ->
+                replayPassed(invocation.getArgument(0)));
         AuthStateProfile profile = authProfile("auth_buyer", "买家登录态", 3);
         when(authStateService.requireAvailableArtifact("auth_buyer", "app_001", "env_test"))
                 .thenReturn(profile);
@@ -103,13 +145,15 @@ class ScenarioControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"envId\":\"env_test\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.runStatus").value("queued"))
+                .andExpect(jsonPath("$.data.runStatus").value("success"))
                 .andExpect(jsonPath("$.data.authPreconditionStatus").value("passed"))
                 .andExpect(jsonPath("$.data.authPreconditionMessage").value(containsString("买家登录态")))
                 .andExpect(jsonPath("$.data.runLogs", hasSize(4)))
                 .andExpect(jsonPath("$.data.runLogs[0].nodeId").value("auth_precondition"))
                 .andExpect(jsonPath("$.data.runLogs[0].status").value("passed"))
                 .andExpect(jsonPath("$.data.runLogs[1].nodeId").value("node_start"))
+                .andExpect(jsonPath("$.data.runLogs[2].status").value("passed"))
+                .andExpect(jsonPath("$.data.runLogs[3].status").value("passed"))
                 .andReturn().getResponse().getContentAsString();
 
         String executionTaskId = runResponse.replaceAll(
@@ -117,10 +161,258 @@ class ScenarioControllerTest {
         mockMvc.perform(get("/api/execution-tasks/" + executionTaskId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.scenarioId").value(id))
-                .andExpect(jsonPath("$.data.envId").value("env_test"));
+                .andExpect(jsonPath("$.data.envId").value("env_test"))
+                .andExpect(jsonPath("$.data.status").value("success"))
+                .andExpect(jsonPath("$.data.steps", hasSize(4)))
+                .andExpect(jsonPath("$.data.steps[0].id").value("auth_precondition"))
+                .andExpect(jsonPath("$.data.steps[0].stepNo").value(1))
+                .andExpect(jsonPath("$.data.steps[1].stepNo").value(2))
+                .andExpect(jsonPath("$.data.steps[2].stepNo").value(3))
+                .andExpect(jsonPath("$.data.steps[2].action").value("recording(rec_901)"))
+                .andExpect(jsonPath("$.data.screenshot").value("screenshots/rec_901/final.png"))
+                .andExpect(jsonPath("$.data.videoPath").value("videos/rec_901/validation.webm"));
 
         verify(authStateService).requireUsableForTarget(
                 "auth_buyer", "app_001", "env_test", "https://test.shop.com/login");
+    }
+
+    @Test
+    void runScenarioExecutesRecordingNodesAndUpdatesExecutionTaskArtifacts() throws Exception {
+        recordingService.get("rec_901").setDemoData(false);
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation ->
+                replayPassed(invocation.getArgument(0)));
+
+        String createResponse = mockMvc.perform(post("/api/scenarios")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"真实执行购物场景\",\"appId\":\"app_001\",\"envId\":\"env_test\","
+                                + "\"nodes\":["
+                                + "{\"id\":\"node_start\",\"type\":\"start\",\"name\":\"开始\",\"config\":{}},"
+                                + "{\"id\":\"node_recording\",\"type\":\"recording\",\"name\":\"登录购买\","
+                                + "\"config\":{\"recordingId\":\"rec_901\"}},"
+                                + "{\"id\":\"node_end\",\"type\":\"end\",\"name\":\"结束\",\"config\":{}}],"
+                                + "\"edges\":["
+                                + "{\"id\":\"edge_1\",\"sourceNodeId\":\"node_start\",\"targetNodeId\":\"node_recording\"},"
+                                + "{\"id\":\"edge_2\",\"sourceNodeId\":\"node_recording\",\"targetNodeId\":\"node_end\"}]}"))
+                .andReturn().getResponse().getContentAsString();
+        String id = createResponse.replaceAll(".*?\"data\":\\{\"id\":\"([^\"]+)\".*", "$1");
+
+        String runResponse = mockMvc.perform(post("/api/scenarios/" + id + "/run")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"envId\":\"env_test\",\"datasetId\":\"loginData\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runStatus").value("success"))
+                .andExpect(jsonPath("$.data.runLogs", hasSize(3)))
+                .andExpect(jsonPath("$.data.runLogs[0].status").value("passed"))
+                .andExpect(jsonPath("$.data.runLogs[1].nodeName").value("登录购买"))
+                .andExpect(jsonPath("$.data.runLogs[1].status").value("passed"))
+                .andExpect(jsonPath("$.data.runLogs[2].status").value("passed"))
+                .andReturn().getResponse().getContentAsString();
+        String executionTaskId = runResponse.replaceAll(
+                ".*?\"executionTaskId\":\"([^\"]+)\".*", "$1");
+
+        mockMvc.perform(get("/api/execution-tasks/" + executionTaskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("success"))
+                .andExpect(jsonPath("$.data.progress").value(100))
+                .andExpect(jsonPath("$.data.currentStepName").value("结束"))
+                .andExpect(jsonPath("$.data.steps", hasSize(3)))
+                .andExpect(jsonPath("$.data.steps[1].name").value("登录购买"))
+                .andExpect(jsonPath("$.data.steps[1].action").value("recording(rec_901)"))
+                .andExpect(jsonPath("$.data.steps[1].status").value("passed"))
+                .andExpect(jsonPath("$.data.logs", hasSize(3)))
+                .andExpect(jsonPath("$.data.screenshot").value("screenshots/rec_901/final.png"))
+                .andExpect(jsonPath("$.data.videoPath").value("videos/rec_901/validation.webm"))
+                .andExpect(jsonPath("$.data.reportId").value(startsWith("report_")));
+    }
+
+    @Test
+    void recordingNodeReplayUsesLatestBoundAuthenticationState() throws Exception {
+        RecordingSession recording = recordingService.get("rec_901");
+        recording.setDemoData(false);
+        recording.setAuthProfileId("auth_buyer");
+        recording.setAuthProfileName("旧登录态");
+        recording.setAuthProfileVersion(1);
+        setRawAuthStatePath(recording, "target/auth/old-state.json");
+        setRawAuthSessionStatePath(recording, "target/auth/old-session.json");
+
+        AuthStateProfile latestProfile = authProfile("auth_buyer", "买家登录态", 4);
+        latestProfile.setStatePath("target/auth/latest-state.json");
+        latestProfile.setSessionStatePath("target/auth/latest-session.json");
+        when(authStateService.requireUsableForTarget(
+                "auth_buyer", "app_001", "env_test", "https://test.shop.com/login"))
+                .thenReturn(latestProfile);
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation -> {
+            RecordingSession replaySession = invocation.getArgument(0);
+            assertEquals("auth_buyer", replaySession.getAuthProfileId());
+            assertEquals("买家登录态", replaySession.getAuthProfileName());
+            assertEquals(4, replaySession.getAuthProfileVersion());
+            assertEquals("target/auth/latest-state.json", rawAuthStatePath(replaySession));
+            assertEquals("target/auth/latest-session.json", rawAuthSessionStatePath(replaySession));
+            return replayPassed(replaySession);
+        });
+
+        ScenarioNode node = new ScenarioNode();
+        node.setId("node_recording");
+        node.setType("recording");
+        node.setName("登录后购票");
+        java.util.Map<String, Object> config = new java.util.LinkedHashMap<String, Object>();
+        config.put("recordingId", "rec_901");
+        node.setConfig(config);
+
+        Method runNode = ScenarioService.class.getDeclaredMethod("runNode", ScenarioNode.class);
+        runNode.setAccessible(true);
+        Object outcome = runNode.invoke(scenarioService, node);
+
+        assertNotNull(outcome);
+        assertEquals(4, recording.getAuthProfileVersion());
+        verify(authStateService).requireUsableForTarget(
+                "auth_buyer", "app_001", "env_test", "https://test.shop.com/login");
+    }
+
+    @Test
+    void scenarioRunDoesNotUseRecordingBoundAuthenticationPrecondition() throws Exception {
+        RecordingSession recording = recordingService.get("rec_901");
+        recording.setDemoData(false);
+        recording.setAuthProfileId("auth_expired");
+        recording.setAuthProfileName("失效登录态");
+        recording.setAuthProfileVersion(2);
+        setRawAuthStatePath(recording, "target/auth/expired-recording-state.json");
+        when(authStateService.requireUsableForTarget(
+                "auth_expired", "app_001", "env_test", "https://test.shop.com/login"))
+                .thenThrow(new IllegalStateException("登录态已失效，已阻止启动录制"));
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation -> {
+            RecordingSession replaySession = invocation.getArgument(0);
+            assertEquals(null, replaySession.getAuthProfileId());
+            assertEquals(null, rawAuthStatePath(replaySession));
+            return replayPassed(replaySession);
+        });
+
+        String createResponse = mockMvc.perform(post("/api/scenarios")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"登录脚本已在场景中执行\",\"appId\":\"app_001\",\"envId\":\"env_test\","
+                                + "\"nodes\":["
+                                + "{\"id\":\"node_start\",\"type\":\"start\",\"name\":\"开始\",\"config\":{}},"
+                                + "{\"id\":\"node_recording\",\"type\":\"recording\",\"name\":\"业务脚本\","
+                                + "\"config\":{\"recordingId\":\"rec_901\"}},"
+                                + "{\"id\":\"node_end\",\"type\":\"end\",\"name\":\"结束\",\"config\":{}}],"
+                                + "\"edges\":["
+                                + "{\"id\":\"edge_1\",\"sourceNodeId\":\"node_start\",\"targetNodeId\":\"node_recording\"},"
+                                + "{\"id\":\"edge_2\",\"sourceNodeId\":\"node_recording\",\"targetNodeId\":\"node_end\"}]}"))
+                .andReturn().getResponse().getContentAsString();
+        String id = createResponse.replaceAll(".*?\"data\":\\{\"id\":\"([^\"]+)\".*", "$1");
+
+        mockMvc.perform(post("/api/scenarios/" + id + "/run")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"envId\":\"env_test\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runStatus").value("success"))
+                .andExpect(jsonPath("$.data.runLogs", hasSize(3)))
+                .andExpect(jsonPath("$.data.runLogs[1].status").value("passed"));
+
+        verify(authStateService, never()).requireUsableForTarget(
+                "auth_expired", "app_001", "env_test", "https://test.shop.com/login");
+    }
+
+    @Test
+    void scenarioRecordingNodesReuseScenarioAuthenticationState() throws Exception {
+        RecordingSession recording = recordingService.get("rec_901");
+        recording.setDemoData(false);
+        recording.setAuthProfileId("auth_old");
+        recording.setAuthProfileName("旧录制登录态");
+        recording.setAuthProfileVersion(1);
+        setRawAuthStatePath(recording, "target/auth/old-recording-state.json");
+
+        AuthStateProfile scenarioProfile = authProfile("auth_scene", "场景统一登录态", 6);
+        scenarioProfile.setStatePath("target/auth/latest-scenario-state.json");
+        scenarioProfile.setSessionStatePath("target/auth/latest-scenario-session.json");
+        when(authStateService.requireAvailableArtifact("auth_scene", "app_001", "env_test"))
+                .thenReturn(scenarioProfile);
+        when(authStateService.requireUsableForTarget(
+                "auth_scene", "app_001", "env_test", "https://test.shop.com/login"))
+                .thenReturn(scenarioProfile);
+        int[] replayCount = new int[] { 0 };
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation -> {
+            replayCount[0]++;
+            RecordingSession replaySession = invocation.getArgument(0);
+            assertEquals("auth_scene", replaySession.getAuthProfileId());
+            assertEquals("场景统一登录态", replaySession.getAuthProfileName());
+            assertEquals(6, replaySession.getAuthProfileVersion());
+            assertEquals("target/auth/latest-scenario-state.json", rawAuthStatePath(replaySession));
+            assertEquals("target/auth/latest-scenario-session.json", rawAuthSessionStatePath(replaySession));
+            return replayPassed(replaySession);
+        });
+
+        String createResponse = mockMvc.perform(post("/api/scenarios")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"使用场景登录态运行\",\"appId\":\"app_001\",\"envId\":\"env_test\","
+                                + "\"authProfileId\":\"auth_scene\","
+                                + "\"nodes\":["
+                                + "{\"id\":\"node_start\",\"type\":\"start\",\"name\":\"开始\",\"config\":{}},"
+                                + "{\"id\":\"node_recording_1\",\"type\":\"recording\",\"name\":\"进入业务页\","
+                                + "\"config\":{\"recordingId\":\"rec_901\"}},"
+                                + "{\"id\":\"node_recording_2\",\"type\":\"recording\",\"name\":\"查询工单\","
+                                + "\"config\":{\"recordingId\":\"rec_901\"}},"
+                                + "{\"id\":\"node_end\",\"type\":\"end\",\"name\":\"结束\",\"config\":{}}],"
+                                + "\"edges\":["
+                                + "{\"id\":\"edge_1\",\"sourceNodeId\":\"node_start\",\"targetNodeId\":\"node_recording_1\"},"
+                                + "{\"id\":\"edge_2\",\"sourceNodeId\":\"node_recording_1\",\"targetNodeId\":\"node_recording_2\"},"
+                                + "{\"id\":\"edge_3\",\"sourceNodeId\":\"node_recording_2\",\"targetNodeId\":\"node_end\"}]}"))
+                .andReturn().getResponse().getContentAsString();
+        String id = createResponse.replaceAll(".*?\"data\":\\{\"id\":\"([^\"]+)\".*", "$1");
+
+        mockMvc.perform(post("/api/scenarios/" + id + "/run")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"envId\":\"env_test\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runStatus").value("success"))
+                .andExpect(jsonPath("$.data.authProfileVersion").value(6));
+
+        assertEquals("auth_old", recording.getAuthProfileId());
+        assertEquals(1, recording.getAuthProfileVersion());
+        assertEquals(2, replayCount[0]);
+        verify(authStateService).requireUsableForTarget(
+                "auth_scene", "app_001", "env_test", "https://test.shop.com/login");
+    }
+
+    @Test
+    void failedRecordingNodeStopsScenarioAndMarksFollowingNodesFailed() throws Exception {
+        recordingService.get("rec_901").setDemoData(false);
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation ->
+                replayFailed(invocation.getArgument(0)));
+
+        String createResponse = mockMvc.perform(post("/api/scenarios")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"失败停止场景\",\"appId\":\"app_001\",\"envId\":\"env_test\","
+                                + "\"nodes\":["
+                                + "{\"id\":\"node_start\",\"type\":\"start\",\"name\":\"开始\",\"config\":{}},"
+                                + "{\"id\":\"node_recording\",\"type\":\"recording\",\"name\":\"失败录制\","
+                                + "\"config\":{\"recordingId\":\"rec_901\"}},"
+                                + "{\"id\":\"node_end\",\"type\":\"end\",\"name\":\"结束\",\"config\":{}}],"
+                                + "\"edges\":["
+                                + "{\"id\":\"edge_1\",\"sourceNodeId\":\"node_start\",\"targetNodeId\":\"node_recording\"},"
+                                + "{\"id\":\"edge_2\",\"sourceNodeId\":\"node_recording\",\"targetNodeId\":\"node_end\"}]}"))
+                .andReturn().getResponse().getContentAsString();
+        String id = createResponse.replaceAll(".*?\"data\":\\{\"id\":\"([^\"]+)\".*", "$1");
+
+        String runResponse = mockMvc.perform(post("/api/scenarios/" + id + "/run")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"envId\":\"env_test\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runStatus").value("failed"))
+                .andExpect(jsonPath("$.data.runLogs[1].status").value("failed"))
+                .andExpect(jsonPath("$.data.runLogs[2].status").value("failed"))
+                .andReturn().getResponse().getContentAsString();
+        String executionTaskId = runResponse.replaceAll(
+                ".*?\"executionTaskId\":\"([^\"]+)\".*", "$1");
+
+        mockMvc.perform(get("/api/execution-tasks/" + executionTaskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("failed"))
+                .andExpect(jsonPath("$.data.failureReason").value(containsString("失败录制")))
+                .andExpect(jsonPath("$.data.steps[1].status").value("failed"))
+                .andExpect(jsonPath("$.data.steps[2].status").value("failed"))
+                .andExpect(jsonPath("$.data.screenshot").value("screenshots/rec_901/failed.png"))
+                .andExpect(jsonPath("$.data.videoPath").value("videos/rec_901/validation-failed.webm"));
     }
 
     @Test
@@ -348,6 +640,8 @@ class ScenarioControllerTest {
     @Test
     void scenarioDesignerEndpointFlowMatchesDetailedDesign() throws Exception {
         recordingService.get("rec_901").setDemoData(false);
+        when(replayLauncher.launch(any(RecordingSession.class))).thenAnswer(invocation ->
+                replayPassed(invocation.getArgument(0)));
 
         mockMvc.perform(get("/api/scenarios"))
                 .andExpect(status().isOk())
@@ -427,12 +721,13 @@ class ScenarioControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"envId\":\"env_test\",\"datasetId\":\"loginData\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.runStatus").value("queued"))
+                .andExpect(jsonPath("$.data.runStatus").value("success"))
                 .andExpect(jsonPath("$.data.executionTaskId").value(startsWith("exec_")))
                 .andExpect(jsonPath("$.data.executionCenterPath").value("/execution"))
                 .andExpect(jsonPath("$.data.runLogs", hasSize(3)))
                 .andExpect(jsonPath("$.data.runLogs[0].status").value("passed"))
-                .andExpect(jsonPath("$.data.runLogs[1].status").value("queued"));
+                .andExpect(jsonPath("$.data.runLogs[1].status").value("passed"))
+                .andExpect(jsonPath("$.data.runLogs[2].status").value("passed"));
 
         mockMvc.perform(get("/api/scenarios/" + id + "/run-logs"))
                 .andExpect(status().isOk())
@@ -484,5 +779,29 @@ class ScenarioControllerTest {
         profile.setStateAvailable(true);
         profile.setVersion(version);
         return profile;
+    }
+
+    private String rawAuthStatePath(RecordingSession session) throws Exception {
+        Method method = RecordingSession.class.getDeclaredMethod("rawAuthStatePath");
+        method.setAccessible(true);
+        return (String) method.invoke(session);
+    }
+
+    private String rawAuthSessionStatePath(RecordingSession session) throws Exception {
+        Method method = RecordingSession.class.getDeclaredMethod("rawAuthSessionStatePath");
+        method.setAccessible(true);
+        return (String) method.invoke(session);
+    }
+
+    private void setRawAuthStatePath(RecordingSession session, String path) throws Exception {
+        Method method = RecordingSession.class.getDeclaredMethod("setAuthStatePath", String.class);
+        method.setAccessible(true);
+        method.invoke(session, path);
+    }
+
+    private void setRawAuthSessionStatePath(RecordingSession session, String path) throws Exception {
+        Method method = RecordingSession.class.getDeclaredMethod("setAuthSessionStatePath", String.class);
+        method.setAccessible(true);
+        method.invoke(session, path);
     }
 }

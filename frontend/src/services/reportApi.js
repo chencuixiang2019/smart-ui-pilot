@@ -71,6 +71,102 @@ export const fallbackReportFailures = {
   topFailureType: '元素定位失败'
 };
 
+export const fallbackReportList = {
+  items: [
+    {
+      reportId: 'report_order_checkout',
+      executionTaskId: 'exec_order_checkout',
+      scenarioId: 'scn_order_checkout',
+      scenarioName: '用户登录到下单场景',
+      scenarioContent: '下单流程测试 / 由录制脚本、条件判断和等待节点组成',
+      appId: 'app_001',
+      appName: '电商系统',
+      envId: 'env_test',
+      environmentName: 'test',
+      executor: '李四',
+      status: 'success',
+      statusLabel: '通过',
+      statusTone: 'passed',
+      startTime: '10:10',
+      endTime: '10:18',
+      duration: '8m 02s',
+      operationLabel: '查看报告'
+    }
+  ],
+  total: 1,
+  statusCounts: { total: 1, passed: 1, failed: 0, broken: 0, skipped: 0 },
+  filterOptions: fallbackReportCenter.filterOptions
+};
+
+export const fallbackReportDetail = {
+  reportId: 'report_order_checkout',
+  executionTaskId: 'exec_order_checkout',
+  scenarioId: 'scn_order_checkout',
+  scenarioName: '用户登录到下单场景',
+  scenarioContent: '下单流程测试 / 由录制脚本、条件判断和等待节点组成',
+  appId: 'app_001',
+  appName: '电商系统',
+  envId: 'env_test',
+  environmentName: 'test',
+  executor: '李四',
+  status: 'success',
+  statusLabel: '通过',
+  statusTone: 'passed',
+  startTime: '10:10',
+  endTime: '10:18',
+  duration: '8m 02s',
+  passRate: '100%',
+  screenshotRef: 'order-success',
+  screenshotUrl: '',
+  videoUrl: '',
+  summary: { total: 3, passed: 3, failed: 0, broken: 0, skipped: 0 },
+  suites: [
+    {
+      id: 'suite_scn_order_checkout',
+      name: '用户登录到下单场景',
+      subtitle: '下单流程测试',
+      counts: { total: 3, passed: 3, failed: 0, broken: 0, skipped: 0 },
+      groups: [
+        {
+          id: 'folder_open',
+          name: '打开页面',
+          type: 'folder',
+          subtitle: 'page.goto(startUrl)',
+          counts: { total: 1, passed: 1, failed: 0, broken: 0, skipped: 0 },
+          cases: [
+            {
+              id: 'step_open',
+              name: '打开页面',
+              fullName: '用户登录到下单场景#打开页面',
+              status: 'passed',
+              statusText: 'Passed',
+              tone: 'passed',
+              duration: '1.2s',
+              reason: '步骤通过',
+              steps: [
+                { id: 'step_open', stepNo: 1, name: '打开页面', action: 'page.goto(startUrl)', status: 'passed', statusText: 'Passed', tone: 'passed', duration: '1.2s', screenshotRef: 'login-page', screenshotUrl: '', errorMessage: '' }
+              ],
+              attachments: [
+                { name: '最终截图', type: 'image', ref: 'login-page', url: '', content: '' },
+                { name: '执行日志', type: 'text', ref: '', url: '', content: '10:10:00 info 开始执行任务 下单流程测试' }
+              ],
+              parameters: [
+                { name: 'scenario', value: '用户登录到下单场景' },
+                { name: 'environment', value: 'test' },
+                { name: 'executionTask', value: 'exec_order_checkout' }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  attachments: [
+    { name: '最终截图', type: 'image', ref: 'order-success', url: '', content: '' },
+    { name: '执行日志', type: 'text', ref: '', url: '', content: '10:18:02 info 全部步骤通过，报告已生成。' }
+  ]
+};
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -133,6 +229,33 @@ function normalizeReportFailures(data, fromFallback = false) {
   };
 }
 
+function normalizeReportList(data, fromFallback = false) {
+  const seed = clone(fallbackReportList);
+  return {
+    ...seed,
+    ...data,
+    items: data?.items || seed.items,
+    statusCounts: data?.statusCounts || seed.statusCounts,
+    filterOptions: {
+      ...seed.filterOptions,
+      ...(data?.filterOptions || {})
+    },
+    fromFallback
+  };
+}
+
+function normalizeReportDetail(data, fromFallback = false) {
+  const seed = clone(fallbackReportDetail);
+  return {
+    ...seed,
+    ...data,
+    summary: data?.summary || seed.summary,
+    suites: data?.suites || seed.suites,
+    attachments: data?.attachments || seed.attachments,
+    fromFallback
+  };
+}
+
 export async function fetchReportOverview(params = {}, fetcher = apiFetch) {
   try {
     if (typeof fetcher !== 'function') {
@@ -175,6 +298,36 @@ export async function fetchReportFailures(params = {}, fetcher = apiFetch) {
   } catch (error) {
     if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
     return normalizeReportFailures(fallbackReportFailures, true);
+  }
+}
+
+export async function fetchReportList(params = {}, fetcher = apiFetch) {
+  try {
+    if (typeof fetcher !== 'function') {
+      throw new Error('fetch is unavailable');
+    }
+    const data = await unwrap(await fetcher(`/api/reports/list${buildQuery(params)}`, {
+      headers: { Accept: 'application/json' }
+    }));
+    return normalizeReportList(data, false);
+  } catch (error) {
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
+    return normalizeReportList(fallbackReportList, true);
+  }
+}
+
+export async function fetchReportDetail(reportId, fetcher = apiFetch) {
+  try {
+    if (typeof fetcher !== 'function') {
+      throw new Error('fetch is unavailable');
+    }
+    const data = await unwrap(await fetcher(`/api/reports/${encodeURIComponent(reportId)}`, {
+      headers: { Accept: 'application/json' }
+    }));
+    return normalizeReportDetail(data, false);
+  } catch (error) {
+    if (isApiSessionError(error) || error?.status === 401 || error?.status === 403) throw error;
+    return normalizeReportDetail(fallbackReportDetail, true);
   }
 }
 

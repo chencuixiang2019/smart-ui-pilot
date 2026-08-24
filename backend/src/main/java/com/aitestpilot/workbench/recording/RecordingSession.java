@@ -21,6 +21,7 @@ public class RecordingSession {
     private int testPointCount;
     private String dslScriptId;
     private String dslDraft;
+    private String sourceFileName;
     private String rawRecordingDraft;
     private String pytestCode;
     private String aiTaskId;
@@ -193,6 +194,14 @@ public class RecordingSession {
 
     public void setDslDraft(String dslDraft) {
         this.dslDraft = dslDraft;
+    }
+
+    public String getSourceFileName() {
+        return sourceFileName;
+    }
+
+    public void setSourceFileName(String sourceFileName) {
+        this.sourceFileName = sourceFileName;
     }
 
     public String getRawRecordingDraft() {
